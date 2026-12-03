@@ -24,6 +24,7 @@ function makeEngine(): object {
     particleInstanced: new THREE.InstancedMesh(geometry, material, 320),
     particleTrails: new THREE.InstancedMesh(geometry, material, 320),
     bloodRaycaster: new THREE.Raycaster(), bloodDecals: [], bloodDecalSerial: 0,
+    rainBloodDecals: [], rainBloodSerial: 0, playerX: 0, playerZ: 0,
     textures: { bloodSplatter: new THREE.CanvasTexture() },
     impactLights: [{ light: new THREE.PointLight(), life: 0 }], impactLightCursor: 0,
   };
@@ -73,5 +74,22 @@ test('reused non-blood particles do not leave blood stains', () => {
   particles[0].vy = -4;
   particles[1].active = false;
   invoke(engine, 'updateParticles', 0.1);
+  assert.equal(Reflect.get(engine, 'bloodDecals').length, 0);
+});
+
+test('blood rain stains the floor near the player and has its own bounded pool', () => {
+  const engine = makeEngine();
+  const decals: THREE.Mesh[] = Reflect.get(engine, 'rainBloodDecals');
+  invoke(engine, 'spawnBloodRainSplat', 25, 0);
+  assert.equal(decals.length, 0);
+  invoke(engine, 'spawnBloodRainSplat', 1, 2);
+  assert.equal(decals.length, 1);
+  assert.equal(decals[0].position.x, 1);
+  assert.equal(decals[0].position.z, 2);
+  assert.ok(decals[0].position.y > 0.015);
+  const first = decals[0];
+  for (let i = 0; i < 64; i++) invoke(engine, 'spawnBloodRainSplat', 1, 2);
+  assert.equal(decals.length, 64);
+  assert.equal(first.parent, null);
   assert.equal(Reflect.get(engine, 'bloodDecals').length, 0);
 });

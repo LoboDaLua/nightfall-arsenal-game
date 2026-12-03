@@ -1,5 +1,5 @@
 import type { WeaponId, WearableId } from '../game/types';
-import { WEARABLES } from '../game/rules';
+import { WEAPONS, WEARABLES } from '../game/rules';
 
 interface WeaponIconProps {
   weaponId: WeaponId;
@@ -7,6 +7,21 @@ interface WeaponIconProps {
 }
 
 export function WeaponIcon({ weaponId, className = 'w-8 h-8' }: WeaponIconProps) {
+  const spec = WEAPONS[weaponId];
+  if (!spec.behavior) return <CoreWeaponIcon weaponId={weaponId} className={className} />;
+  return (
+    <span
+      className="inline-flex"
+      style={{
+        filter: `hue-rotate(${spec.iconHue ?? 0}deg) saturate(1.25) drop-shadow(0 0 2px ${spec.accentHex})`,
+      }}
+    >
+      <CoreWeaponIcon weaponId={spec.behavior} className={className} />
+    </span>
+  );
+}
+
+function CoreWeaponIcon({ weaponId, className }: WeaponIconProps) {
   switch (weaponId) {
     case 'sword':
       return (

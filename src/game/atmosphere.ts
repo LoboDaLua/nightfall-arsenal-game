@@ -67,6 +67,7 @@ export class Atmosphere {
   private readonly rainZ = new Float32Array(MAX_RAIN_DROPS);
   private rainSpeed = 0;
   private weatherWave = 0;
+  private lastRainTime: number | null = null;
   private mapId: MapId = 1;
 
   constructor() {
@@ -151,6 +152,8 @@ export class Atmosphere {
     const weather = weatherForWave(this.mapId, wave, baseFogDensity);
     if (wave !== this.weatherWave) {
       this.weatherWave = wave;
+      this.lastRainTime = null;
+      this.rainCycles.fill(0x7fffffff);
       this.rainGeometry.setDrawRange(0, weather.rainCount * 2);
       this.rainMaterial.color.setHex(weather.rainColor);
       this.rainSpeed = weather.rainSpeed;
@@ -159,7 +162,7 @@ export class Atmosphere {
     return weather.fogDensity;
   }
 
-  update(time: number, rainCenterX = 0, rainCenterZ = 0): void {
+  update(time: number, rainCenterX = 0, rainCenterZ = 0, onBloodDrop?: (x: number, z: number) => void): void {
     for (let i = 0; i < this.mist.length; i++) {
       const angle = i * Math.PI / 3 + time * 0.015;
       this.mist[i].position.set(Math.sin(angle) * 20, 1.1 + Math.sin(time * 0.3 + i) * 0.25, Math.cos(angle) * 20);
@@ -174,10 +177,24 @@ export class Atmosphere {
     positions.needsUpdate = true;
     const rainPositions = this.rainGeometry.getAttribute('position');
     const count = this.rainGeometry.drawRange.count / 2;
+    const previousTime = this.lastRainTime;
+    let impacts = 0;
     for (let i = 0; i < count; i++) {
       const fall = this.rainPhases[i] - time * this.rainSpeed * this.rainSpeeds[i];
       const cycle = Math.floor(fall / RAIN_HEIGHT);
       if (cycle !== this.rainCycles[i]) {
+        const previousCycle = this.rainCycles[i];
+        if (onBloodDrop && this.mapId === 1 && this.weatherWave >= 5 &&
+            previousTime !== null && time > previousTime && time - previousTime <= 0.25 &&
+            cycle === previousCycle - 1 && impacts < 4 && rainRandom(i, previousCycle, 331) < 0.02) {
+          const impactTime = (this.rainPhases[i] - previousCycle * RAIN_HEIGHT) /
+            (this.rainSpeed * this.rainSpeeds[i]);
+          onBloodDrop(
+            wrapAround(this.rainX[i] + impactTime * 0.8, rainCenterX, RAIN_WIDTH),
+            wrapAround(this.rainZ[i] + impactTime * 0.25, rainCenterZ, RAIN_WIDTH),
+          );
+          impacts++;
+        }
         this.rainCycles[i] = cycle;
         this.rainX[i] = (rainRandom(i, cycle, 101) - 0.5) * RAIN_WIDTH;
         this.rainZ[i] = (rainRandom(i, cycle, 197) - 0.5) * RAIN_WIDTH;
@@ -190,6 +207,7 @@ export class Atmosphere {
       rainPositions.setXYZ(i * 2 + 1, x - length * 0.12, height + length, z - length * 0.04);
     }
     rainPositions.needsUpdate = true;
+    this.lastRainTime = time;
   }
 
   dispose(): void {

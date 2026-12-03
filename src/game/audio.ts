@@ -1,9 +1,14 @@
+import { WEAPONS } from './rules';
 import type { WeaponId } from './types';
 
-class SoundEngine {
+export class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private noiseBuffer: AudioBuffer | null = null;
+  private rainBuffer: AudioBuffer | null = null;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainIntensity = 0;
 
   public isMuted(): boolean {
     return this.muted;
@@ -11,11 +16,72 @@ class SoundEngine {
 
   public setMuted(m: boolean): void {
     this.muted = m;
+    this.updateRainSound();
   }
 
   public toggleMute(): boolean {
-    this.muted = !this.muted;
+    this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  public setRain(intensity: number): void {
+    const next = Math.max(0, Math.min(1, intensity));
+    if (next === this.rainIntensity) return;
+    this.rainIntensity = next;
+    this.updateRainSound();
+  }
+
+  private updateRainSound(): void {
+    if (this.muted || this.rainIntensity === 0) {
+      if (this.rainSource && this.rainGain && this.ctx) {
+        const now = this.ctx.currentTime;
+        this.rainGain.gain.cancelScheduledValues(now);
+        this.rainGain.gain.setTargetAtTime(0, now, 0.04);
+        this.rainSource.stop(now + 0.25);
+        this.rainSource = null;
+        this.rainGain = null;
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (!this.rainSource) {
+      if (!this.rainBuffer) {
+        const length = Math.floor(ctx.sampleRate * 4);
+        this.rainBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+        const samples = this.rainBuffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          const phase = i / length * Math.PI * 2;
+          samples[i] = (Math.random() * 2 - 1) * (0.65 + 0.12 * Math.sin(phase * 3) + 0.06 * Math.sin(phase * 7));
+        }
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = this.rainBuffer;
+      source.loop = true;
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 350;
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 3200;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      source.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(gain);
+      gain.connect(ctx.destination);
+      source.onended = () => {
+        source.disconnect();
+        highpass.disconnect();
+        lowpass.disconnect();
+        gain.disconnect();
+      };
+      source.start();
+      this.rainSource = source;
+      this.rainGain = gain;
+    }
+    this.rainGain?.gain.setTargetAtTime(this.rainIntensity * 0.12, ctx.currentTime, 0.15);
   }
 
   private ensureContext(): AudioContext | null {
@@ -94,7 +160,14 @@ class SoundEngine {
     src.stop(now + duration + 0.02);
   }
 
-  public playAttack(weapon: WeaponId, secondary: boolean): void {
+  public playAttack(weaponId: WeaponId, secondary: boolean): void {
+    const spec = WEAPONS[weaponId];
+    const weapon = spec.behavior ?? weaponId;
+    if (spec.behavior) {
+      // Variants layer a short signature blip over their base weapon's sound.
+      const pitch = 320 + (spec.iconHue ?? 0) * 2.4;
+      this.playTone(pitch, pitch * 0.6, 0.07, secondary ? 'square' : 'triangle', 0.05);
+    }
     switch (weapon) {
       case 'sword':
         if (secondary) {

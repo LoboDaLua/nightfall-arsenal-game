@@ -7,7 +7,7 @@ import {
   TREACHERY_PILLAR_POSITIONS,
 } from './campaign';
 import { applyPS1VertexSnap } from './ps1Shaders';
-import { CLOTHING_OPTIONS, MAPS, UPGRADE_TREE, WEARABLES } from './rules';
+import { CLOTHING_OPTIONS, MAPS, UPGRADE_TREE, WEAPONS, WEARABLES } from './rules';
 import type { ProceduralTextures } from './textures';
 import type {
   CharacterCustomization,
@@ -15,6 +15,7 @@ import type {
   MapId,
   PedestalRewardItem,
   PickupKind,
+  RelicShape,
   UpgradeNodeId,
   WeaponId,
   WearableId,
@@ -216,7 +217,130 @@ export function createBloodDecalMesh(textures: ProceduralTextures): THREE.Mesh {
   return mesh;
 }
 
+function createVariantWeaponMesh(id: WeaponId): THREE.Group {
+  const spec = WEAPONS[id];
+  const group = createCoreWeaponMesh(spec.behavior as WeaponId);
+  const tint = new THREE.Color(spec.accentInt);
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
+    mat.color.lerp(tint, 0.6);
+    if (mat.emissive && mat.emissiveIntensity > 0) mat.emissive.copy(tint).multiplyScalar(0.55);
+    mesh.material = mat;
+  });
+  const glow = makeMat({ color: spec.accentInt, emissive: spec.accentInt, emissiveIntensity: 1.1, roughness: 0.25 });
+  const extra = new THREE.Group();
+  switch (spec.meshStyle) {
+    case 'gem': {
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), glow);
+      gem.position.set(0, 0.12, 0.38);
+      extra.add(gem);
+      break;
+    }
+    case 'spikes':
+      for (let i = 0; i < 3; i++) {
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 4), glow);
+        spike.position.set(0, 0.1, 0.3 + i * 0.16);
+        extra.add(spike);
+      }
+      break;
+    case 'ring': {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 4, 8), glow);
+      ring.position.set(0, 0, 0.34);
+      extra.add(ring);
+      break;
+    }
+    case 'skull': {
+      const skull = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), makeMat({ color: 0xe7e5e4, roughness: 0.8 }));
+      skull.position.set(0, 0.1, 0.4);
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.03), glow);
+      eye.position.set(0, 0.12, 0.5);
+      extra.add(skull, eye);
+      break;
+    }
+    default: {
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 5), glow);
+      flame.position.set(0, 0.14, 0.4);
+      extra.add(flame);
+    }
+  }
+  group.add(extra);
+  group.scale.set(1, 1, 0.92 + ((spec.iconHue ?? 0) % 7) * 0.035);
+  return group;
+}
+
 export function createWeaponMesh(id: WeaponId): THREE.Group {
+  return WEAPONS[id].behavior ? createVariantWeaponMesh(id) : createCoreWeaponMesh(id);
+}
+
+/** Shared by the player rig and pedestals so every relic shape looks the same in both places. */
+function addRelicShape(group: THREE.Group, shape: RelicShape | undefined, mat: THREE.Material): void {
+  switch (shape) {
+    case 'crown':
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const tine = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 4), mat);
+        tine.position.set(Math.cos(a) * 0.24, 1.72, Math.sin(a) * 0.24);
+        group.add(tine);
+      }
+      break;
+    case 'horns':
+      for (const sx of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.42, 5), mat);
+        horn.position.set(sx * 0.26, 1.72, 0);
+        horn.rotation.z = -sx * 0.55;
+        group.add(horn);
+      }
+      break;
+    case 'mask': {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.08), mat);
+      plate.position.set(0, 1.42, 0.3);
+      group.add(plate);
+      break;
+    }
+    case 'halo': {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.035, 4, 10), mat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(0, 1.9, 0);
+      group.add(ring);
+      break;
+    }
+    case 'wings':
+      for (const sx of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.34), mat);
+        wing.position.set(sx * 0.46, 0.7, -0.34);
+        wing.rotation.set(0.3, sx * 0.35, sx * -0.55);
+        group.add(wing);
+      }
+      break;
+    case 'spikes':
+      for (let i = -1; i <= 1; i++) {
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.34, 4), mat);
+        spike.position.set(i * 0.2, 0.98, -0.28);
+        spike.rotation.x = -0.5;
+        group.add(spike);
+      }
+      break;
+    case 'banner': {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.5, 4), mat);
+      pole.position.set(0.3, 1.1, -0.36);
+      const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.5, 0.03), mat);
+      cloth.position.set(0.48, 1.62, -0.36);
+      group.add(pole, cloth);
+      break;
+    }
+    default:
+      for (const sx of [-0.45, 0.45]) {
+        const paul = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.38), mat);
+        paul.position.set(sx, 0.78, 0);
+        paul.rotation.z = sx < 0 ? 0.25 : -0.25;
+        group.add(paul);
+      }
+  }
+}
+
+function createCoreWeaponMesh(id: WeaponId): THREE.Group {
   const group = new THREE.Group();
   const steelMat = makeMat({ color: 0xb8c7d9, roughness: 0.28, metalness: 0.8 });
   const darkIronMat = makeMat({ color: 0x3b4454, roughness: 0.38, metalness: 0.72 });
@@ -794,13 +918,7 @@ export function createPlayerRig(
   bodyGroup.add(leftLeg, rightLeg, upperBody, blockShield, parryRing, bansheeBubble);
   root.add(boostAura, wearableAura, orbitalGroup, createContactShadow(textures, 0.85));
 
-  const weaponIds: WeaponId[] = [
-    'sword', 'club', 'chain', 'fangs', 'pistol', 'sniper',
-    'axe', 'scythe', 'shotgun', 'crossbow', 'flamethrower', 'katana',
-    'halberd', 'chakram', 'railgun', 'grimoire', 'minigun', 'greatsword',
-    'arcane_staff', 'void_orb', 'stormcaller_wand', 'frostbrand', 'cursed_censer',
-    'runic_gauntlets', 'starfire_bow', 'saunfrdv',
-  ];
+  const weaponIds = Object.keys(WEAPONS) as WeaponId[];
   const weaponMeshes = {} as Record<WeaponId, THREE.Group>;
   for (const wid of weaponIds) weaponMeshes[wid] = createWeaponMesh(wid);
 
@@ -901,12 +1019,7 @@ export function createPlayerRig(
       carapace.position.set(0, 0.5, -0.14);
       wearableGroup.add(carapace);
     } else {
-      for (const sx of [-0.45, 0.45]) {
-        const paul = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.38), plateMat);
-        paul.position.set(sx, 0.78, 0);
-        paul.rotation.z = sx < 0 ? 0.25 : -0.25;
-        wearableGroup.add(paul);
-      }
+      addRelicShape(wearableGroup, spec.shape, plateMat);
     }
   };
 
@@ -2904,12 +3017,15 @@ export function createPedestalMesh(reward: PedestalRewardItem): {
     w.position.set(0, 0, -0.32);
     displayGroup.add(w);
   } else if (reward.kind === 'wearable') {
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.26), glowMat);
-    const pauldronL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.32), stoneMat);
-    pauldronL.position.set(-0.34, 0.2, 0);
-    const pauldronR = pauldronL.clone();
-    pauldronR.position.x = 0.34;
-    displayGroup.add(plate, pauldronL, pauldronR);
+    const shape = WEARABLES[reward.wearableId].shape;
+    const relic = new THREE.Group();
+    addRelicShape(relic, shape, glowMat);
+    // Player-space shapes sit around y=0.7-1.9; recentre them above the pedestal.
+    const box = new THREE.Box3().setFromObject(relic);
+    const center = box.getCenter(new THREE.Vector3());
+    relic.position.sub(center);
+    relic.scale.setScalar(shape === 'banner' ? 0.5 : 0.9);
+    displayGroup.add(relic);
   } else {
     const bookGroup = makeGothicBook(stoneMat, glowMat, glowMat);
     bookGroup.rotation.x = Math.PI / 2;

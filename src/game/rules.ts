@@ -1,6 +1,9 @@
 import { getMapWavePool } from './campaign';
+import { buildRelicVariants, buildTomeVariants, buildWeaponVariants } from './content';
 import type {
   CharacterCustomization,
+  CoreWeaponId,
+  RelicMods,
   ClothingStyle,
   DamageType,
   EnemyArchetypeSpec,
@@ -150,7 +153,7 @@ export const MAPS: Record<MapId, MapSpec> = {
   },
 };
 
-export const WEAPONS: Record<WeaponId, WeaponSpec> = {
+const CORE_WEAPONS: Record<CoreWeaponId, WeaponSpec> = {
   // === 18 Updated Existing Weapons ===
   sword: {
     id: 'sword',
@@ -1014,7 +1017,16 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
 };
 
-export const WEARABLES: Record<WearableId, WearableSpec> = {
+export const WEAPONS: Record<WeaponId, WeaponSpec> = {
+  ...CORE_WEAPONS,
+  ...buildWeaponVariants(CORE_WEAPONS),
+};
+
+export function weaponBehavior(id: WeaponId): CoreWeaponId {
+  return WEAPONS[id].behavior ?? (id as CoreWeaponId);
+}
+
+const CORE_WEARABLES: Partial<Record<WearableId, WearableSpec>> = {
   sunfire_aegis: {
     id: 'sunfire_aegis',
     name: 'Sunfire Aegis',
@@ -1146,6 +1158,8 @@ export const WEARABLES: Record<WearableId, WearableSpec> = {
     armorPct: 0.1, mrPct: 0.1, accentHex: '#db7187', accentInt: 0xdb7187,
   },
 };
+
+export const WEARABLES = { ...CORE_WEARABLES, ...buildRelicVariants() } as Record<WearableId, WearableSpec>;
 
 export const ENEMY_ARCHETYPES: Record<EnemyKind, EnemyArchetypeSpec> = {
   zombie_sword: {
@@ -2472,7 +2486,7 @@ export const ENEMY_ARCHETYPES: Record<EnemyKind, EnemyArchetypeSpec> = {
   },
 };
 
-export const UPGRADE_TREE: Record<UpgradeNodeId, UpgradeNodeSpec> = {
+const CORE_UPGRADES: Partial<Record<UpgradeNodeId, UpgradeNodeSpec>> = {
   // --- Weapon & Combat Evolution Tree (Offered on Wave Pedestals) ---
   w_twin_arc: {
     id: 'w_twin_arc',
@@ -2678,6 +2692,8 @@ export const UPGRADE_TREE: Record<UpgradeNodeId, UpgradeNodeSpec> = {
   },
 };
 
+export const UPGRADE_TREE = { ...CORE_UPGRADES, ...buildTomeVariants() } as Record<UpgradeNodeId, UpgradeNodeSpec>;
+
 export function createDefaultCustomization(): CharacterCustomization {
   return {
     skinColor: SKIN_PALETTE[0].hex,
@@ -2729,27 +2745,87 @@ export function computeRunStats(
   const healAmp = wearableId === 'spirit_visage' ? 1.35 : wearableId === 'abyssal_seal' ? 1.2 : 1.0;
   const potionHealAmp = healAmp * (wearableId === 'ritual_ash' ? 1.1 : 1) * (1 + (upgrades.c_blood_script ?? 0) * 0.12);
   const relicHaste = wearableId === 'frozen_heart' ? 0.85 : wearableId === 'traitors_mirror' ? 0.9 : wearableId === 'hellbound_idol' ? 0.92 : 1.0;
-  const hasteMult = relicHaste * (1 - (upgrades.w_ritual_haste ?? 0) * 0.05);
+  const relicMods = wearableId ? WEARABLES[wearableId].mods : undefined;
+  const hasteMult =
+    relicHaste *
+    (relicMods?.haste ?? 1) *
+    (1 - (upgrades.w_ritual_haste ?? 0) * 0.05) *
+    (1 - (upgrades.w_quickhand ?? 0) * 0.04) *
+    (1 - (upgrades.w_dread_focus ?? 0) * 0.04);
+  const dashMult = (relicMods?.dashCd ?? 1) * (1 - (upgrades.c_dashmaster ?? 0) * 0.1);
+  const tomeSpeed =
+    (upgrades.c_swiftness ?? 0) * 0.05 +
+    (upgrades.c_fleet_footed ?? 0) * 0.06 -
+    (upgrades.c_martyr ?? 0) * 0.06;
 
   const { armorPct, mrPct } = computePlayerResistances(wearableId, fonStacks, jakshoStacks);
   const temperedBonus = (upgrades.c_tempered ?? 0) * 0.05;
+  const armorTome = (upgrades.c_ironhide ?? 0) * 0.04;
+  const mrTome = (upgrades.c_warding ?? 0) * 0.04;
   const relicSpeed = wearableId === 'limbo_lantern' ? 0.1 : wearableId === 'rime_shroud' ? 0.08 : 0;
 
   return {
-    maxHp: BASE_PLAYER_MAX_HP + awakening * 15 + wearableHp + (upgrades.c_graveward ?? 0) * 20,
-    maxShieldHp: aegis * 30,
-    maxPotions: 3 + awakening,
-    potionHealTotal: Math.round((BASE_POTION_HEAL_TOTAL + awakening * 10) * potionHealAmp),
+    maxHp: Math.max(
+      30,
+      BASE_PLAYER_MAX_HP +
+        awakening * 15 +
+        wearableHp +
+        (upgrades.c_graveward ?? 0) * 20 +
+        (upgrades.c_lifeblood ?? 0) * 12 +
+        (upgrades.c_martyr ?? 0) * 30 -
+        (upgrades.c_glass_cannon ?? 0) * 25 -
+        (upgrades.w_glass_blade ?? 0) * 10 +
+        (relicMods?.maxHp ?? 0)
+    ),
+    maxShieldHp: aegis * 30 + (upgrades.c_stoneskin ?? 0) * 20 + (relicMods?.shield ?? 0),
+    maxPotions: 3 + awakening + (upgrades.c_bandolier ?? 0),
+    potionHealTotal: Math.round(
+      (BASE_POTION_HEAL_TOTAL + awakening * 10) * potionHealAmp * (relicMods?.potionAmp ?? 1)
+    ),
     potionDuration: Math.max(3.5, BASE_POTION_DURATION - awakening * 1.1),
     healAmp,
     cooldownMult: hasteMult,
-    moveSpeed: BASE_PLAYER_MOVE_SPEED * (1 + rushBonus + fonSpeedBonus + relicSpeed + (upgrades.w_phantom_stride ?? 0) * 0.06),
-    attackRateMult: 1 + rushBonus,
+    moveSpeed: BASE_PLAYER_MOVE_SPEED *
+      Math.max(0.5, 1 + rushBonus + fonSpeedBonus + relicSpeed + (relicMods?.speed ?? 0) + tomeSpeed + (upgrades.w_phantom_stride ?? 0) * 0.06),
+    attackRateMult: 1 + rushBonus + (upgrades.c_fleet_footed ?? 0) * 0.06,
     maxDashCharges: 1 + doubleDash,
-    dashCooldown: BASE_PLAYER_DASH_COOLDOWN * (doubleDash > 0 ? 0.8 : 1.0) * hasteMult,
+    dashCooldown: BASE_PLAYER_DASH_COOLDOWN * (doubleDash > 0 ? 0.8 : 1.0) * hasteMult * dashMult,
     orbitalCount: (upgrades.w_orbit ?? 0) * 2,
-    armorPct: Math.min(PLAYER_RESIST_CAP, armorPct + temperedBonus),
-    mrPct: Math.min(PLAYER_RESIST_CAP, mrPct + temperedBonus),
+    armorPct: Math.min(PLAYER_RESIST_CAP, armorPct + temperedBonus + armorTome),
+    mrPct: Math.min(PLAYER_RESIST_CAP, mrPct + temperedBonus + mrTome),
+  };
+}
+
+export interface PlayerMods {
+  dmgMult: number;
+  lowHpDmgMult: number;
+  crit: number;
+  lifesteal: number;
+  regen: number;
+  killHeal: number;
+  killRage: number;
+  critRage: number;
+  deathBlast: number;
+}
+
+export function computePlayerMods(
+  upgrades: Partial<Record<UpgradeNodeId, number>>,
+  wearableId: WearableId | null
+): PlayerMods {
+  const r: RelicMods = (wearableId && WEARABLES[wearableId].mods) || {};
+  const u = (id: UpgradeNodeId) => upgrades[id] ?? 0;
+  return {
+    dmgMult:
+      (1 + (r.dmg ?? 0)) *
+      (1 + u('w_heavy_hand') * 0.1 + u('w_glass_blade') * 0.18 + u('w_dread_focus') * 0.08 + u('c_glass_cannon') * 0.22 + u('c_martyr') * 0.04),
+    lowHpDmgMult: 1 + u('w_frenzy') * 0.12,
+    crit: Math.min(0.75, (r.crit ?? 0) + u('w_razor_edge') * 0.08),
+    lifesteal: (r.lifesteal ?? 0) + u('w_vampiric') * 0.025,
+    regen: (r.regen ?? 0) + u('c_regen') * 0.6,
+    killHeal: (r.killHeal ?? 0) + u('w_bloodlust') * 2,
+    killRage: (r.killRage ?? 0) + u('c_battle_trance') * 0.8,
+    critRage: u('w_headhunter') * 0.6,
+    deathBlast: u('w_deathblast'),
   };
 }
 
@@ -2802,10 +2878,10 @@ export function rollEnemyDrops(
 }
 
 /**
- * Generates 3–4 in-world Reward Pedestals after clearing a wave:
- *  - 2 Weapons (not owned, scaled to map/wave tier, excluding story-locked SaunFRDV)
- *  - 1 Wearable Armor Item (different from current)
- *  - 1 Weapon Evolution Tome (eligible weapon node, or 3rd weapon if maxed)
+ * Generates 5–7 in-world Reward Pedestals after clearing a wave:
+ *  - 2 Weapons (3 from wave 3; not owned, scaled to map/wave tier, excluding SaunFRDV)
+ *  - 2 Relics (different from current)
+ *  - 2 Tomes (a mix of weapon and character evolutions whose prerequisites are met)
  */
 export function generateWaveRewardPedestals(
   mapId: MapId,
@@ -2826,41 +2902,48 @@ export function generateWaveRewardPedestals(
   if (weaponPool.length < 3) {
     weaponPool = allWeapons.filter((w) => w.id !== 'sword');
   }
-  const shuffledWeapons = [...weaponPool].sort(() => randFn() - 0.5);
+  const shuffle = <T,>(arr: T[]): T[] => {
+    const out = [...arr];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(randFn() * (i + 1)) % (i + 1);
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+  const shuffledWeapons = shuffle(weaponPool);
 
   const items: PedestalRewardItem[] = [];
-  for (let i = 0; i < Math.min(2, shuffledWeapons.length); i++) {
+  const weaponCount = afterWave >= 3 ? 3 : 2;
+  for (let i = 0; i < Math.min(weaponCount, shuffledWeapons.length); i++) {
     items.push({ kind: 'weapon', weaponId: shuffledWeapons[i].id });
   }
 
-  // 1 Wearable Protection Item
-  const wearablePool = Object.values(WEARABLES).filter((w) => w.id !== currentWearable);
-  if (wearablePool.length > 0) {
-    const pickedWearable =
-      wearablePool[Math.floor(randFn() * wearablePool.length) % wearablePool.length];
-    items.push({ kind: 'wearable', wearableId: pickedWearable.id });
+  const relicPool = shuffle(Object.values(WEARABLES).filter((w) => w.id !== currentWearable));
+  for (const relic of relicPool.slice(0, 2)) {
+    items.push({ kind: 'wearable', wearableId: relic.id });
   }
 
-  // 1 Weapon Evolution Tome (or 3rd weapon if all maxed)
-  const eligibleNodes = Object.values(UPGRADE_TREE).filter((node) => {
-    if (node.category !== 'weapon') return false;
-    const rank = activeUpgrades[node.id] ?? 0;
-    if (rank >= node.maxRank) return false;
-    return node.requires.every((req) => (activeUpgrades[req] ?? 0) > 0);
-  });
-  if (eligibleNodes.length > 0) {
-    const pickedNode =
-      eligibleNodes[Math.floor(randFn() * eligibleNodes.length) % eligibleNodes.length];
-    items.push({ kind: 'upgrade', upgradeId: pickedNode.id });
-  } else if (shuffledWeapons.length >= 3) {
-    items.push({ kind: 'weapon', weaponId: shuffledWeapons[2].id });
+  const eligibleTomes = (category: 'weapon' | 'character') =>
+    shuffle(
+      Object.values(UPGRADE_TREE).filter((node) => {
+        if (node.category !== category) return false;
+        if ((activeUpgrades[node.id] ?? 0) >= node.maxRank) return false;
+        return node.requires.every((req) => (activeUpgrades[req] ?? 0) > 0);
+      })
+    );
+  const weaponTomes = eligibleTomes('weapon');
+  const characterTomes = eligibleTomes('character');
+  const tomes = [weaponTomes[0], characterTomes[0], weaponTomes[1]].filter(Boolean);
+  for (const tome of tomes.slice(0, 2)) items.push({ kind: 'upgrade', upgradeId: tome.id });
+  if (tomes.length < 2 && shuffledWeapons.length > weaponCount) {
+    items.push({ kind: 'weapon', weaponId: shuffledWeapons[weaponCount].id });
   }
 
   return items;
 }
 
 /**
- * Generates up to 3 Character Evolution Shrines after defeating a map boss.
+ * Generates up to 4 Character Evolution Shrines after defeating a map boss.
  */
 export function generateBossShrineChoices(
   activeUpgrades: Partial<Record<UpgradeNodeId, number>>,
@@ -2873,7 +2956,7 @@ export function generateBossShrineChoices(
     return node.requires.every((req) => (activeUpgrades[req] ?? 0) > 0);
   });
   const shuffled = [...eligible].sort(() => randFn() - 0.5);
-  return shuffled.slice(0, 3).map((n) => n.id);
+  return shuffled.slice(0, 4).map((n) => n.id);
 }
 
 export function clampDt(rawDt: number): number {

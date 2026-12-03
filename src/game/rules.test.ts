@@ -25,6 +25,7 @@ import {
   distancePointToSegment2D,
   generateBossShrineChoices,
   generateWaveRewardPedestals,
+  computePlayerMods,
   isPointInCone,
   rollChestPotions,
   rollEnemyDrops,
@@ -39,7 +40,7 @@ test('clampDt caps large spikes at 0.05s and rejects negatives', () => {
 
 test('weapons and wearables exist with distinct moves & damage types', () => {
   const ids = Object.keys(WEAPONS);
-  assert.equal(ids.length, 26);
+  assert.equal(ids.length, 50);
   assert.ok(WEAPONS.saunfrdv);
   assert.equal(WEAPONS.saunfrdv.damageType, 'true');
   for (const id of ids) {
@@ -157,7 +158,9 @@ test('wave reward pedestals exclude story-locked SaunFRDV and boss shrines offer
     { w_twin_arc: 1 },
     () => 0.4
   );
-  assert.ok(pedestals.length >= 3 && pedestals.length <= 4);
+  assert.ok(pedestals.length >= 5 && pedestals.length <= 7);
+  assert.ok(pedestals.some((p) => p.kind === 'wearable'));
+  assert.ok(pedestals.filter((p) => p.kind === 'upgrade').length >= 2);
   for (const p of pedestals) {
     if (p.kind === 'weapon') {
       assert.notEqual(p.weaponId, 'saunfrdv');
@@ -166,12 +169,14 @@ test('wave reward pedestals exclude story-locked SaunFRDV and boss shrines offer
     } else if (p.kind === 'wearable') {
       assert.notEqual(p.wearableId, 'thornmail');
     } else {
-      assert.equal(UPGRADE_TREE[p.upgradeId].category, 'weapon');
+      assert.ok(UPGRADE_TREE[p.upgradeId]);
     }
   }
+  const keys = pedestals.map((p) => JSON.stringify(p));
+  assert.equal(new Set(keys).size, keys.length);
 
   const shrines = generateBossShrineChoices({ c_phantom_dash: 1 }, () => 0.4);
-  assert.equal(shrines.length, 3);
+  assert.equal(shrines.length, 4);
   for (const s of shrines) {
     assert.equal(UPGRADE_TREE[s].category, 'character');
   }
@@ -268,3 +273,32 @@ test('newer creature attack ranges and ranged flags stay tight and authentic', (
   assert.ok(ENEMY_ARCHETYPES.wild_boar.attackRange <= 7.0);
 });
 
+
+test('expanded content: variants reuse a core behavior and relics/tomes stay valid', () => {
+  assert.ok(Object.keys(WEAPONS).length >= 48);
+  assert.ok(Object.keys(WEARABLES).length >= 40);
+  assert.ok(Object.keys(UPGRADE_TREE).length >= 40);
+  for (const w of Object.values(WEAPONS)) {
+    if (w.behavior) assert.equal(WEAPONS[w.behavior].behavior, undefined);
+  }
+  for (const node of Object.values(UPGRADE_TREE)) {
+    for (const req of node.requires) assert.ok(UPGRADE_TREE[req], `${node.id} requires ${req}`);
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    for (const p of generateWaveRewardPedestals(2, 3, ['sword'], null, {})) {
+      seen.add(p.kind === 'weapon' ? p.weaponId : p.kind === 'wearable' ? p.wearableId : p.upgradeId);
+    }
+  }
+  assert.ok(seen.size >= 30, `only ${seen.size} distinct rewards offered`);
+});
+
+test('relic and tome modifiers feed stats and respect the resist cap', () => {
+  assert.equal(computePlayerMods({}, 'vampire_fang').lifesteal, 0.04);
+  assert.equal(computePlayerMods({ w_vampiric: 2 }, 'vampire_fang').lifesteal, 0.09);
+  assert.ok(computeRunStats({}, 0, 'glass_idol').maxHp < computeRunStats({}).maxHp);
+  assert.ok(computeRunStats({}, 0, 'gravewalker_boots').moveSpeed > computeRunStats({}).moveSpeed);
+  const tanky = computeRunStats({ c_ironhide: 3, c_warding: 3, c_tempered: 3 }, 0, 'iron_maiden_plate');
+  assert.equal(tanky.armorPct, PLAYER_RESIST_CAP);
+  assert.ok(tanky.mrPct <= PLAYER_RESIST_CAP);
+});

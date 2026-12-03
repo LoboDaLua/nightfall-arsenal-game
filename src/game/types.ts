@@ -35,7 +35,36 @@ export type WeaponId =
   | 'cursed_censer'
   | 'runic_gauntlets'
   | 'starfire_bow'
-  | 'saunfrdv';
+  | 'saunfrdv'
+  | VariantWeaponId;
+
+export type VariantWeaponId =
+  | 'rust_cutlass'
+  | 'bone_mace'
+  | 'hunters_hatchet'
+  | 'reaper_sickle'
+  | 'plague_spear'
+  | 'moonblade'
+  | 'ash_flail'
+  | 'hellfire_blunderbuss'
+  | 'wraith_revolver'
+  | 'bone_crossbow'
+  | 'plasma_lance'
+  | 'gutter_torch'
+  | 'spectral_codex'
+  | 'cinder_staff'
+  | 'tempest_rod'
+  | 'rime_claymore'
+  | 'witchbell'
+  | 'iron_knuckles'
+  | 'hunters_longbow'
+  | 'gatling_hex'
+  | 'razor_wheel'
+  | 'long_rifle'
+  | 'venom_fangs'
+  | 'blood_cleaver';
+
+export type CoreWeaponId = Exclude<WeaponId, VariantWeaponId>;
 
 export type WearableId =
   | 'sunfire_aegis'
@@ -55,7 +84,30 @@ export type WearableId =
   | 'pilgrim_charm'
   | 'slag_crown'
   | 'rime_shroud'
-  | 'hellbound_idol';
+  | 'hellbound_idol'
+  | 'ember_crown'
+  | 'vampire_fang'
+  | 'gravewalker_boots'
+  | 'plague_mask'
+  | 'hunters_talisman'
+  | 'bloodstone'
+  | 'iron_maiden_plate'
+  | 'widows_veil'
+  | 'soul_lantern_charm'
+  | 'tempest_cowl'
+  | 'glass_idol'
+  | 'bone_totem'
+  | 'cinder_mantle'
+  | 'warlords_banner'
+  | 'moonstone_ring'
+  | 'reapers_coin'
+  | 'hexed_chalice'
+  | 'stormglass_charm'
+  | 'obsidian_heart'
+  | 'frostwolf_pelt'
+  | 'bramble_wreath'
+  | 'gilded_skull'
+  | 'nightmare_horns';
 
 export type EnemyKind =
   // Legacy / Shared archetypes
@@ -187,6 +239,16 @@ export type UpgradeNodeId =
   | 'w_sanguine'
   | 'w_ritual_haste'
   | 'w_phantom_stride'
+  | 'w_bloodlust'
+  | 'w_razor_edge'
+  | 'w_heavy_hand'
+  | 'w_quickhand'
+  | 'w_vampiric'
+  | 'w_deathblast'
+  | 'w_frenzy'
+  | 'w_glass_blade'
+  | 'w_headhunter'
+  | 'w_dread_focus'
   // Character Evolution Tree (offered on boss clear shrines)
   | 'c_awakening'
   | 'c_phantom_dash'
@@ -198,7 +260,19 @@ export type UpgradeNodeId =
   | 'c_reaper'
   | 'c_graveward'
   | 'c_tempered'
-  | 'c_blood_script';
+  | 'c_blood_script'
+  | 'c_swiftness'
+  | 'c_ironhide'
+  | 'c_warding'
+  | 'c_regen'
+  | 'c_lifeblood'
+  | 'c_dashmaster'
+  | 'c_bandolier'
+  | 'c_battle_trance'
+  | 'c_glass_cannon'
+  | 'c_stoneskin'
+  | 'c_fleet_footed'
+  | 'c_martyr';
 
 export interface UpgradeNodeSpec {
   id: UpgradeNodeId;
@@ -252,6 +326,10 @@ export interface WeaponMoveSpec {
 
 export interface WeaponSpec {
   id: WeaponId;
+  /** Core weapon whose attack logic, model and audio this variant reuses. */
+  behavior?: CoreWeaponId;
+  iconHue?: number;
+  meshStyle?: 'gem' | 'spikes' | 'ring' | 'skull' | 'flame';
   name: string;
   tier: 1 | 2 | 3 | 4;
   damageType: DamageType;
@@ -262,8 +340,27 @@ export interface WeaponSpec {
   secondary: WeaponMoveSpec;
 }
 
+export interface RelicMods {
+  maxHp?: number;
+  speed?: number;
+  dmg?: number;
+  haste?: number;
+  dashCd?: number;
+  lifesteal?: number;
+  regen?: number;
+  killHeal?: number;
+  killRage?: number;
+  crit?: number;
+  shield?: number;
+  potionAmp?: number;
+}
+
+export type RelicShape = 'pauldrons' | 'crown' | 'horns' | 'mask' | 'halo' | 'wings' | 'spikes' | 'banner';
+
 export interface WearableSpec {
   id: WearableId;
+  shape?: RelicShape;
+  mods?: RelicMods;
   name: string;
   shortDesc: string;
   passiveDesc: string;

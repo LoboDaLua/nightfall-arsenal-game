@@ -56,6 +56,8 @@ import {
   PLAYER_DASH_SPEED,
   PLAYER_RADIUS,
   UPGRADE_TREE,
+  weaponBehavior,
+  computePlayerMods,
   WEAPONS,
   WEARABLES,
   buildWavePlan,
@@ -410,6 +412,9 @@ export class GameEngine {
   private shrines: ActiveShrine[] = [];
   private bloodDecals: THREE.Mesh[] = [];
   private bloodDecalSerial = 0;
+  private rainBloodDecals: THREE.Mesh[] = [];
+  private rainBloodSerial = 0;
+  private readonly onBloodRainDrop = (x: number, z: number): void => this.spawnBloodRainSplat(x, z);
   private nextWaveRune: { x: number; z: number; mesh: THREE.Group } | null = null;
   private objectiveNodes: WorldObjectiveNode[] = [];
   private guardianLantern: GuardianLanternState = { active: false, x: 0, z: 0, life: 0, mesh: null };
@@ -424,6 +429,10 @@ export class GameEngine {
   private screen: GameScreenState = 'title';
   private mapId: MapId = 1;
   private ownedWeapons: WeaponId[] = ['sword'];
+
+  private get behaviorId(): WeaponId {
+    return weaponBehavior(this.weaponId);
+  }
   private wearableId: WearableId | null = null;
   private activeUpgrades: Partial<Record<UpgradeNodeId, number>> = {};
 
@@ -1248,7 +1257,7 @@ export class GameEngine {
   public equipWeapon(id: WeaponId): void {
     const allowed =
       this.ownedWeapons.includes(id) || (id === 'saunfrdv' && this.saunfrdvUnlocked);
-    if (!allowed || this.weaponId === id) return;
+    if (!allowed || this.behaviorId === id) return;
     this.weaponId = id;
     this.playerRig.setWeapon(id);
     this.primaryCooldown = 0;
@@ -1337,8 +1346,8 @@ export class GameEngine {
       this.wearableId,
       this.activeUpgrades
     );
-    const xOffsets =
-      rewards.length === 4 ? [-5.1, -1.7, 1.7, 5.1] : [-3.8, 0, 3.8];
+    const spacing = rewards.length > 5 ? 2.7 : 3.4;
+    const xOffsets = rewards.map((_, i) => (i - (rewards.length - 1) / 2) * spacing);
 
     for (let i = 0; i < rewards.length; i++) {
       const reward = rewards[i];
@@ -2611,6 +2620,13 @@ export class GameEngine {
     }
     this.bloodDecals.length = 0;
     this.bloodDecalSerial = 0;
+    for (const decal of this.rainBloodDecals) {
+      this.scene.remove(decal);
+      decal.geometry.dispose();
+      (decal.material as THREE.Material).dispose();
+    }
+    this.rainBloodDecals.length = 0;
+    this.rainBloodSerial = 0;
     for (let i = 0; i < this.particles.length; i++) {
       this.particles[i].active = false;
       _mat4.makeTranslation(0, -50, 0);
@@ -2744,7 +2760,14 @@ export class GameEngine {
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.density = this.atmosphere.setWave(this.wave, MAPS[this.mapId].fogDensity);
     }
-    this.atmosphere.update(t, (this.camPos.x + this.camLook.x) * 0.5, (this.camPos.z + this.camLook.z) * 0.5);
+    const rainIntensity = this.screen === 'playing' && this.mapId === 1 && this.wave >= 3
+      ? this.wave === 3 ? 0.5 : 1
+      : 0;
+    soundEngine.setRain(rainIntensity);
+    this.atmosphere.update(
+      t, (this.camPos.x + this.camLook.x) * 0.5, (this.camPos.z + this.camLook.z) * 0.5,
+      this.screen === 'playing' ? this.onBloodRainDrop : undefined,
+    );
     for (const effect of this.impactLights) {
       effect.life = Math.max(0, effect.life - dt);
       effect.light.intensity = effect.life * 35;
@@ -2993,6 +3016,11 @@ export class GameEngine {
     if (this.rushTimer > 0) {
       this.rushTimer -= dt;
       if (this.rushTimer <= 0) this.rushStacks = 0;
+    }
+
+    const regen = computePlayerMods(this.activeUpgrades, this.wearableId).regen;
+    if (regen > 0 && this.playerHp > 0) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + regen * dt);
     }
 
     // Heal-Over-Time Potion Tick
@@ -3256,15 +3284,15 @@ export class GameEngine {
       this.playerRig.leftArm.rotation.set(-0.45, -0.25 * swingDir, 0);
     } else {
       const isRangedHold =
-        this.weaponId === 'pistol' ||
-        this.weaponId === 'sniper' ||
-        this.weaponId === 'shotgun' ||
-        this.weaponId === 'crossbow' ||
-        this.weaponId === 'flamethrower' ||
-        this.weaponId === 'railgun' ||
-        this.weaponId === 'minigun' ||
-        this.weaponId === 'starfire_bow' ||
-        this.weaponId === 'saunfrdv';
+        this.behaviorId === 'pistol' ||
+        this.behaviorId === 'sniper' ||
+        this.behaviorId === 'shotgun' ||
+        this.behaviorId === 'crossbow' ||
+        this.behaviorId === 'flamethrower' ||
+        this.behaviorId === 'railgun' ||
+        this.behaviorId === 'minigun' ||
+        this.behaviorId === 'starfire_bow' ||
+        this.behaviorId === 'saunfrdv';
       const defaultPitch = isRangedHold ? -1.35 : -0.35;
       const runSwing = speed > 0.4 ? Math.sin(this.playerWalkCycle) * 0.35 : 0;
       this.playerRig.upperBody.rotation.y = THREE.MathUtils.damp(this.playerRig.upperBody.rotation.y, 0, 14, dt);
@@ -3286,16 +3314,16 @@ export class GameEngine {
     }
 
     this.playerAimLine.visible =
-      (this.weaponId === 'sniper' ||
-        this.weaponId === 'crossbow' ||
-        this.weaponId === 'railgun' ||
-        this.weaponId === 'starfire_bow' ||
-        this.weaponId === 'saunfrdv') &&
+      (this.behaviorId === 'sniper' ||
+        this.behaviorId === 'crossbow' ||
+        this.behaviorId === 'railgun' ||
+        this.behaviorId === 'starfire_bow' ||
+        this.behaviorId === 'saunfrdv') &&
       this.screen === 'playing';
   }
 
   private startPlayerAttack(isSecondary: boolean): void {
-    if (this.weaponId === 'saunfrdv' && isSecondary && !this.satanKneeling && this.violencePoints < 25) {
+    if (this.behaviorId === 'saunfrdv' && isSecondary && !this.satanKneeling && this.violencePoints < 25) {
       this.setBanner('NEED 25 VP FOR SAUNFRDV OVERCHARGE!', 1.2);
       return;
     }
@@ -3322,7 +3350,7 @@ export class GameEngine {
     this.attackPhaseTimer = move.windup;
     this.attackHitIds.clear();
     this.attackCount += 1;
-    if (!isSecondary && this.weaponId === 'runic_gauntlets') {
+    if (!isSecondary && this.behaviorId === 'runic_gauntlets') {
       this.gauntletComboStep += 1;
     }
 
@@ -3343,18 +3371,18 @@ export class GameEngine {
 
     const lungeBoost = (this.activeUpgrades.w_pierce ?? 0) > 0 ? 1.45 : 1.0;
     if (
-      (this.weaponId === 'sword' && isSecondary) ||
-      (this.weaponId === 'katana' && isSecondary) ||
-      (this.weaponId === 'axe' && isSecondary) ||
-      (this.weaponId === 'halberd' && isSecondary) ||
-      (this.weaponId === 'runic_gauntlets' && isSecondary)
+      (this.behaviorId === 'sword' && isSecondary) ||
+      (this.behaviorId === 'katana' && isSecondary) ||
+      (this.behaviorId === 'axe' && isSecondary) ||
+      (this.behaviorId === 'halberd' && isSecondary) ||
+      (this.behaviorId === 'runic_gauntlets' && isSecondary)
     ) {
-      const lunge = (this.weaponId === 'katana' ? 20 : 14) * lungeBoost;
+      const lunge = (this.behaviorId === 'katana' ? 20 : 14) * lungeBoost;
       this.playerVx += Math.sin(this.playerFacing) * lunge;
       this.playerVz += Math.cos(this.playerFacing) * lunge;
     }
 
-    if (this.weaponId === 'club' && isSecondary) {
+    if (this.behaviorId === 'club' && isSecondary) {
       this.blockTimer = move.active;
       this.playerSquashY = 0.84;
     }
@@ -3371,24 +3399,24 @@ export class GameEngine {
       this.executeActiveWeaponEffect();
     } else if (this.attackPhase === 'active') {
       const isMeleeMove =
-        this.weaponId === 'sword' ||
-        this.weaponId === 'club' ||
-        this.weaponId === 'chain' ||
-        this.weaponId === 'axe' ||
-        this.weaponId === 'katana' ||
-        this.weaponId === 'halberd' ||
-        this.weaponId === 'greatsword' ||
-        this.weaponId === 'frostbrand' ||
-        (this.weaponId === 'runic_gauntlets' && !this.attackIsSecondary) ||
-        (this.weaponId === 'scythe' && !this.attackIsSecondary) ||
-        (this.weaponId === 'fangs' && !this.attackIsSecondary) ||
-        (this.weaponId === 'railgun' && this.attackIsSecondary) ||
-        (this.weaponId === 'grimoire' && this.attackIsSecondary) ||
-        (this.weaponId === 'stormcaller_wand' && this.attackIsSecondary);
+        this.behaviorId === 'sword' ||
+        this.behaviorId === 'club' ||
+        this.behaviorId === 'chain' ||
+        this.behaviorId === 'axe' ||
+        this.behaviorId === 'katana' ||
+        this.behaviorId === 'halberd' ||
+        this.behaviorId === 'greatsword' ||
+        this.behaviorId === 'frostbrand' ||
+        (this.behaviorId === 'runic_gauntlets' && !this.attackIsSecondary) ||
+        (this.behaviorId === 'scythe' && !this.attackIsSecondary) ||
+        (this.behaviorId === 'fangs' && !this.attackIsSecondary) ||
+        (this.behaviorId === 'railgun' && this.attackIsSecondary) ||
+        (this.behaviorId === 'grimoire' && this.attackIsSecondary) ||
+        (this.behaviorId === 'stormcaller_wand' && this.attackIsSecondary);
 
       if (isMeleeMove) {
         let dmg = this.scalePlayerDamage(move.damage);
-        if (this.weaponId === 'runic_gauntlets' && !this.attackIsSecondary && this.gauntletComboStep % 3 === 0) {
+        if (this.behaviorId === 'runic_gauntlets' && !this.attackIsSecondary && this.gauntletComboStep % 3 === 0) {
           dmg = Math.round(dmg * 1.45);
         }
         this.checkMeleeHits(dmg, move.range, move.arcRad, move.knockback, move.damageType);
@@ -3403,10 +3431,18 @@ export class GameEngine {
   }
 
   private scalePlayerDamage(base: number): number {
+    const mods = computePlayerMods(this.activeUpgrades, this.wearableId);
     const rageMult = this.boostRageTimer > 0 ? 1.45 : 1.0;
     const tomeMult = 1 + (this.activeUpgrades.w_sanguine ?? 0) * 0.1;
     const relicMult = this.wearableId === 'forge_heart' ? 1.1 : this.wearableId === 'slag_crown' ? 1.06 : 1;
-    return Math.round(base * rageMult * tomeMult * relicMult);
+    const lowHpMult = this.playerHp < this.playerMaxHp * 0.5 ? mods.lowHpDmgMult : 1;
+    let critMult = 1;
+    if (mods.crit > 0 && Math.random() < mods.crit) {
+      critMult = 1.8;
+      this.boostRageTimer = Math.max(this.boostRageTimer, mods.critRage);
+      this.spawnDamagePopup(this.playerX, 2.3, this.playerZ, 'CRIT!', { color: '#fbbf24', fontSize: 13 });
+    }
+    return Math.round(base * rageMult * tomeMult * relicMult * mods.dmgMult * lowHpMult * critMult);
   }
 
   private resolveTargetPoint(maxDist = 14): { x: number; z: number } {
@@ -3473,16 +3509,16 @@ export class GameEngine {
     };
 
     if (
-      this.weaponId === 'sword' ||
-      this.weaponId === 'katana' ||
-      this.weaponId === 'club' ||
-      this.weaponId === 'axe' ||
-      this.weaponId === 'halberd' ||
-      this.weaponId === 'greatsword' ||
-      this.weaponId === 'chain'
+      this.behaviorId === 'sword' ||
+      this.behaviorId === 'katana' ||
+      this.behaviorId === 'club' ||
+      this.behaviorId === 'axe' ||
+      this.behaviorId === 'halberd' ||
+      this.behaviorId === 'greatsword' ||
+      this.behaviorId === 'chain'
     ) {
       this.spawnSlashArc(this.playerX, this.playerZ, this.playerFacing, move.range, move.arcRad, spec.accentInt);
-      if (this.weaponId === 'greatsword' && this.attackIsSecondary) {
+      if (this.behaviorId === 'greatsword' && this.attackIsSecondary) {
         this.triggerAoeExplosion(this.playerX + fx * 1.5, this.playerZ + fz * 1.5, 4.4, Math.round(dmg * 0.65), 0xff6b35, false, 'magic');
       } else if (isExploProc) {
         this.triggerAoeExplosion(this.playerX + fx * 1.8, this.playerZ + fz * 1.8, 2.8, Math.round(dmg * 0.5), 0xf97316, false, move.damageType);
@@ -3494,7 +3530,7 @@ export class GameEngine {
           spawnShot('arc_crescent', 0.22, 20, 0.42, true, spec.accentInt, false, Math.round(dmg * 0.45));
         }
       }
-    } else if (this.weaponId === 'frostbrand') {
+    } else if (this.behaviorId === 'frostbrand') {
       this.spawnSlashArc(this.playerX, this.playerZ, this.playerFacing, move.range, move.arcRad, 0x67e8f9);
       if (!this.attackIsSecondary) {
         spawnShot('frost_wave', 0, 19, 0.55, true, 0x67e8f9, false, Math.round(dmg * 0.65), 'magic');
@@ -3515,7 +3551,7 @@ export class GameEngine {
         }
         this.spawnParticles(this.playerX, 0.9, this.playerZ, 22, 0x67e8f9, 8.5);
       }
-    } else if (this.weaponId === 'runic_gauntlets') {
+    } else if (this.behaviorId === 'runic_gauntlets') {
       if (!this.attackIsSecondary) {
         const isThird = this.gauntletComboStep % 3 === 0;
         this.spawnSlashArc(this.playerX, this.playerZ, this.playerFacing, move.range, move.arcRad, isThird ? 0xfacc15 : 0xf59e0b);
@@ -3530,7 +3566,7 @@ export class GameEngine {
           spawnShot('palm_wave', -t * 0.2, 22, 0.45, true, 0xfacc15, false, dmg, 'magic');
         }
       }
-    } else if (this.weaponId === 'arcane_staff') {
+    } else if (this.behaviorId === 'arcane_staff') {
       if (!this.attackIsSecondary) {
         spawnShot('arcane_bolt', 0, 22, 1.15, false, 0xc084fc, true, dmg, 'magic');
         for (let t = 1; t <= twinRank; t++) {
@@ -3541,7 +3577,7 @@ export class GameEngine {
         const pt = this.resolveTargetPoint(15);
         this.spawnHazardPool(pt.x, pt.z, 3.6, 0xc084fc, dmg, 0.55, true, true, true, 'magic');
       }
-    } else if (this.weaponId === 'void_orb') {
+    } else if (this.behaviorId === 'void_orb') {
       if (!this.attackIsSecondary) {
         spawnShot('void_orb', 0, 8.2, 2.2, true, 0xa855f7, false, dmg, 'magic');
         for (let t = 1; t <= twinRank; t++) {
@@ -3563,7 +3599,7 @@ export class GameEngine {
           this.triggerAoeExplosion(pt.x, pt.z, 4.4, dmg, 0xa855f7, true, 'magic');
         }
       }
-    } else if (this.weaponId === 'stormcaller_wand') {
+    } else if (this.behaviorId === 'stormcaller_wand') {
       if (!this.attackIsSecondary) {
         let target: ActiveEnemy | null = null;
         let bestScore = Infinity;
@@ -3595,7 +3631,7 @@ export class GameEngine {
           }
         }
       }
-    } else if (this.weaponId === 'cursed_censer') {
+    } else if (this.behaviorId === 'cursed_censer') {
       if (!this.attackIsSecondary) {
         spawnShot('blight_wave', 0, 18, 0.72, true, 0x4ade80, false, dmg, 'magic');
         for (let t = 1; t <= twinRank; t++) {
@@ -3607,7 +3643,7 @@ export class GameEngine {
         this.spawnHazardPool(pt.x, pt.z, 4.4, 0x22c55e, Math.round(dmg * 0.55), 4.2, false, true, true, 'magic');
         this.setBanner('WAILING LANTERN DEPLOYED', 1.1);
       }
-    } else if (this.weaponId === 'starfire_bow') {
+    } else if (this.behaviorId === 'starfire_bow') {
       if (!this.attackIsSecondary) {
         spawnShot('star_arrow', 0, 34, 0.75, false, 0xfde047, false, dmg, 'hybrid');
         for (let t = 1; t <= twinRank; t++) {
@@ -3618,7 +3654,7 @@ export class GameEngine {
         const pt = this.resolveTargetPoint(15);
         this.spawnHazardPool(pt.x, pt.z, 4.2, 0xfde047, dmg, 0.5, true, true, false, 'magic');
       }
-    } else if (this.weaponId === 'scythe') {
+    } else if (this.behaviorId === 'scythe') {
       if (!this.attackIsSecondary) {
         this.spawnSlashArc(this.playerX, this.playerZ, this.playerFacing, move.range, move.arcRad, 0xc084fc);
         if (twinRank > 0) spawnShot('scythe_wave', 0, 21, 0.55, true, 0xc084fc, false, Math.round(dmg * 0.6), 'magic');
@@ -3629,7 +3665,7 @@ export class GameEngine {
           spawnShot('scythe_wave', -t * 0.18, 22, 0.65, true, 0xc084fc, false, dmg, 'magic');
         }
       }
-    } else if (this.weaponId === 'fangs') {
+    } else if (this.behaviorId === 'fangs') {
       if (!this.attackIsSecondary) {
         this.spawnSlashArc(this.playerX, this.playerZ, this.playerFacing, move.range, move.arcRad, 0x4ade80);
       } else {
@@ -3639,22 +3675,22 @@ export class GameEngine {
           spawnShot('fang', -t * 0.15, 21, 0.65, false, 0x4ade80, false, dmg, 'magic');
         }
       }
-    } else if (this.weaponId === 'pistol' || this.weaponId === 'minigun') {
-      const spd = this.weaponId === 'minigun' ? 36 : 32;
+    } else if (this.behaviorId === 'pistol' || this.behaviorId === 'minigun') {
+      const spd = this.behaviorId === 'minigun' ? 36 : 32;
       if (!this.attackIsSecondary) {
-        const jitter = this.weaponId === 'minigun' ? (Math.random() - 0.5) * 0.12 : 0;
+        const jitter = this.behaviorId === 'minigun' ? (Math.random() - 0.5) * 0.12 : 0;
         spawnShot('pistol', jitter, spd, 0.62, false, spec.accentInt);
         for (let t = 1; t <= twinRank; t++) {
           spawnShot('pistol', jitter + t * 0.12, spd, 0.6, false, spec.accentInt);
           spawnShot('pistol', jitter - t * 0.12, spd, 0.6, false, spec.accentInt);
         }
       } else {
-        const spread = this.weaponId === 'minigun' ? 3 : 2;
+        const spread = this.behaviorId === 'minigun' ? 3 : 2;
         for (let i = -spread; i <= spread; i++) {
           spawnShot('pistol', i * 0.11, spd - 2, 0.55, false, 0xfde047);
         }
       }
-    } else if (this.weaponId === 'shotgun') {
+    } else if (this.behaviorId === 'shotgun') {
       if (!this.attackIsSecondary) {
         const half = 2.5 + twinRank;
         for (let i = -half; i <= half; i += 1) {
@@ -3667,14 +3703,14 @@ export class GameEngine {
           spawnShot('slug', -t * 0.12, 35, 0.5, false, 0xfda4af);
         }
       }
-    } else if (this.weaponId === 'crossbow') {
+    } else if (this.behaviorId === 'crossbow') {
       const k: ProjectileKind = this.attackIsSecondary ? 'blast_bolt' : 'bolt';
       spawnShot(k, 0, 34, 0.72, !this.attackIsSecondary, this.attackIsSecondary ? 0xf97316 : 0xa78bfa);
       for (let t = 1; t <= twinRank; t++) {
         spawnShot(k, t * 0.14, 34, 0.7, !this.attackIsSecondary, 0xa78bfa);
         spawnShot(k, -t * 0.14, 34, 0.7, !this.attackIsSecondary, 0xa78bfa);
       }
-    } else if (this.weaponId === 'flamethrower') {
+    } else if (this.behaviorId === 'flamethrower') {
       if (!this.attackIsSecondary) {
         for (let i = -1 - twinRank; i <= 1 + twinRank; i++) {
           spawnShot('flame', i * 0.14, 17, 0.45, true, 0xf97316, false, dmg, 'magic');
@@ -3686,20 +3722,20 @@ export class GameEngine {
           spawnShot('fireball', 0.2, 20, 0.7, false, 0xfb923c, false, dmg, 'magic');
         }
       }
-    } else if (this.weaponId === 'sniper' || this.weaponId === 'railgun') {
+    } else if (this.behaviorId === 'sniper' || this.behaviorId === 'railgun') {
       if (!this.attackIsSecondary) {
-        const k: ProjectileKind = this.weaponId === 'railgun' ? 'rail' : 'sniper';
+        const k: ProjectileKind = this.behaviorId === 'railgun' ? 'rail' : 'sniper';
         spawnShot(k, 0, 52, 0.62, true, spec.accentInt);
         for (let t = 1; t <= twinRank; t++) {
           spawnShot(k, t * 0.1, 50, 0.6, true, spec.accentInt);
           spawnShot(k, -t * 0.1, 50, 0.6, true, spec.accentInt);
         }
-      } else if (this.weaponId === 'sniper') {
+      } else if (this.behaviorId === 'sniper') {
         this.deploySnareTrap(this.playerX + fx * 1.4, this.playerZ + fz * 1.4);
       } else {
         this.triggerAoeExplosion(this.playerX, this.playerZ, 5.2, dmg, 0x22d3ee, true, 'magic');
       }
-    } else if (this.weaponId === 'chakram') {
+    } else if (this.behaviorId === 'chakram') {
       if (!this.attackIsSecondary) {
         spawnShot('chakram', 0, 24, 1.15, true, 0xfda4af);
         for (let t = 1; t <= twinRank; t++) {
@@ -3711,7 +3747,7 @@ export class GameEngine {
           spawnShot('chakram', i * 0.24, 24, 1.1, true, 0xf43f5e);
         }
       }
-    } else if (this.weaponId === 'grimoire') {
+    } else if (this.behaviorId === 'grimoire') {
       if (!this.attackIsSecondary) {
         spawnShot('skull', 0, 18, 1.25, false, 0x4ade80, true, dmg, 'magic');
         for (let t = 1; t <= twinRank; t++) {
@@ -3721,7 +3757,7 @@ export class GameEngine {
       } else {
         this.triggerAoeExplosion(this.playerX, this.playerZ, 5.6, dmg, 0x4ade80, true, 'magic');
       }
-    } else if (this.weaponId === 'saunfrdv') {
+    } else if (this.behaviorId === 'saunfrdv') {
       if (!this.attackIsSecondary) {
         spawnShot('saunfrdv_shot', 0, 38, 0.72, true, 0xfacc15, false, dmg, 'true');
         for (let t = 1; t <= twinRank; t++) {
@@ -3806,11 +3842,11 @@ export class GameEngine {
           knockback,
           this.playerX,
           this.playerZ,
-          this.weaponId === 'fangs',
+          this.behaviorId === 'fangs',
           bypassArmor,
           damageType
         );
-        if (this.weaponId === 'frostbrand') {
+        if (this.behaviorId === 'frostbrand') {
           enemy.chillTimer = Math.max(enemy.chillTimer, 2.5);
         }
         if (this.spellbladeReady && !this.attackIsSecondary) {
@@ -3941,6 +3977,10 @@ export class GameEngine {
 
     const prevSatanPart = this.satanPart;
     enemy.hp -= result.damage;
+    const lifesteal = computePlayerMods(this.activeUpgrades, this.wearableId).lifesteal;
+    if (lifesteal > 0 && this.playerHp > 0) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + result.damage * lifesteal);
+    }
 
     if (enemy.kind === 'boss_satan') {
       if (prevSatanPart < 3 && enemy.hp <= enemy.maxHp * 0.6) {
@@ -3949,7 +3989,7 @@ export class GameEngine {
       } else if (prevSatanPart === 1 && getSatanPartForHp(enemy.hp, enemy.maxHp) === 2) {
         this.transitionSatanPart(enemy, 2);
       } else if (this.satanPart === 5 && enemy.hp <= 0) {
-        const isSaunfrdvFinish = damageType === 'true' || this.weaponId === 'saunfrdv';
+        const isSaunfrdvFinish = damageType === 'true' || this.behaviorId === 'saunfrdv';
         if (!isSaunfrdvFinish) {
           enemy.hp = 1;
           if (!this.satanKneeling) {
@@ -4059,6 +4099,17 @@ export class GameEngine {
       this.spawnEnemyAt('magma_mite', enemy.x - 0.85, enemy.z + 0.55);
       this.spawnEnemyAt('magma_mite', enemy.x + 0.85, enemy.z - 0.55);
       this.spawnParticles(enemy.x, 0.8, enemy.z, 14, 0xff6b00, 7);
+    }
+
+    const killMods = computePlayerMods(this.activeUpgrades, this.wearableId);
+    if (killMods.killHeal > 0) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + killMods.killHeal);
+    }
+    if (killMods.killRage > 0) {
+      this.boostRageTimer = Math.max(this.boostRageTimer, killMods.killRage);
+    }
+    if (killMods.deathBlast > 0) {
+      this.triggerAoeExplosion(enemy.x, enemy.z, 2.6 + killMods.deathBlast * 0.5, 18 + killMods.deathBlast * 14, 0xf97316, false, 'magic');
     }
 
     // Character Tree: Executioner Momentum stacks on kills
@@ -4171,7 +4222,7 @@ export class GameEngine {
 
       const shrineChoices = generateBossShrineChoices(this.activeUpgrades);
       const sxOffsets =
-        shrineChoices.length === 3 ? [-3.8, 0, 3.8] : shrineChoices.length === 2 ? [-2.4, 2.4] : [0];
+        shrineChoices.map((_, i) => (i - (shrineChoices.length - 1) / 2) * 3.4);
       for (let i = 0; i < shrineChoices.length; i++) {
         const nodeId = shrineChoices[i];
         const sx = sxOffsets[i] ?? 0;
@@ -6495,6 +6546,33 @@ export class GameEngine {
     return decal;
   }
 
+  private spawnBloodRainSplat(x: number, z: number): void {
+    if (Math.hypot(x - this.playerX, z - this.playerZ) > 18) return;
+    this.bloodRaycaster.set(new THREE.Vector3(x, 4, z), new THREE.Vector3(0, -1, 0));
+    this.bloodRaycaster.far = 6;
+    const hit = this.bloodRaycaster.intersectObjects(this.arena.bloodGrounds, false)[0];
+    if (!hit?.face) return;
+    if (this.rainBloodDecals.length >= 64) {
+      const oldest = this.rainBloodDecals.shift();
+      if (oldest) {
+        this.scene.remove(oldest);
+        oldest.geometry.dispose();
+        (oldest.material as THREE.Material).dispose();
+      }
+    }
+    const decal = createBloodDecalMesh(this.textures);
+    (decal.material as THREE.MeshBasicMaterial).color.setHex(0x991b1b);
+    this.rainBloodSerial++;
+    const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+    decal.position.copy(hit.point).addScaledVector(normal, 0.046 + (this.rainBloodSerial % 64) * 0.00015);
+    decal.quaternion.setFromUnitVectors(_up, normal);
+    decal.rotateY(Math.random() * Math.PI * 2);
+    const scale = 0.18 + Math.random() * 0.12;
+    decal.scale.set(scale, 1, scale);
+    this.scene.add(decal);
+    this.rainBloodDecals.push(decal);
+  }
+
   private flashImpact(x: number, y: number, z: number, color: number): void {
     const effect = this.impactLights[this.impactLightCursor];
     this.impactLightCursor = (this.impactLightCursor + 1) % this.impactLights.length;
@@ -6733,6 +6811,7 @@ export class GameEngine {
 
   public dispose(): void {
     this.disposed = true;
+    soundEngine.setRain(0);
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();

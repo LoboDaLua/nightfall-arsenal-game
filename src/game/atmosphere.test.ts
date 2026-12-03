@@ -94,3 +94,26 @@ test('rain fills the camera area without a repeating grid and follows large came
   assert.equal(quadrants.size, 4);
   atmosphere.dispose();
 });
+
+test('only blood rain reports occasional ground crossings without replaying skipped time', () => {
+  const atmosphere = new Atmosphere();
+  const impacts: [number, number][] = [];
+  const onImpact = (x: number, z: number) => impacts.push([x, z]);
+  atmosphere.setWave(4, 0.026);
+  for (let frame = 0; frame < 60; frame++) atmosphere.update(frame / 60, 10, -5, onImpact);
+  assert.equal(impacts.length, 0);
+  atmosphere.setWave(5, 0.026);
+  atmosphere.update(1, 10, -5, onImpact);
+  assert.equal(impacts.length, 0);
+  for (let frame = 1; frame <= 180; frame++) atmosphere.update(1 + frame / 60, 10, -5, onImpact);
+  assert.ok(impacts.length > 10 && impacts.length < 200);
+  assert.ok(impacts.every(([x, z]) => Math.abs(x - 10) <= 32 && Math.abs(z + 5) <= 32));
+  const count = impacts.length;
+  atmosphere.update(100, 10, -5, onImpact);
+  assert.equal(impacts.length, count);
+  atmosphere.setMap(2);
+  atmosphere.setWave(1, 0.029);
+  atmosphere.update(100.01, 10, -5, onImpact);
+  assert.equal(impacts.length, count);
+  atmosphere.dispose();
+});
