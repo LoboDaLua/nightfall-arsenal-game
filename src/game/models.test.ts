@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createEnemyRig, createMapArena, createPlayerRig, createWeaponMesh } from './models';
+import { createChestMesh, createEnemyRig, createMapArena, createPedestalMesh, createPlayerRig, createWeaponMesh } from './models';
 import { ENEMY_ARCHETYPES, WEAPONS } from './rules';
 import type { EnemyKind, WeaponId } from './types';
 import type { ProceduralTextures } from './textures';
@@ -78,7 +78,11 @@ test('procedural player customization and enemy gaits remain functional', () => 
   assert.equal(player.leftLeg.position.y, 0.6);
   assert.ok(player.cloakTail.geometry instanceof THREE.ExtrudeGeometry);
 
-  for (const kind of ['zombie_sword', 'spider', 'wolf', 'cinder_hound', 'boss_hellhound', 'boss_dragon', 'boss_satan'] as const) {
+  for (const kind of [
+    'zombie_sword', 'spider', 'wolf', 'cinder_hound', 'hell_knight', 'obsidian_sentinel',
+    'demon_tyrant', 'demon_suicider', 'boss_golem', 'boss_guardian', 'boss_cain',
+    'boss_hellhound', 'boss_dragon', 'boss_satan',
+  ] as const) {
     const rig = createEnemyRig(kind, testTextures());
     assert.ok(rig.updateAnimation);
     const before: number[] = [];
@@ -100,5 +104,47 @@ test('winged enemies keep their animated wings and boss weak point', () => {
     });
     assert.equal(membranes, 2, kind);
     if (kind === 'boss_dragon') assert.ok(rig.coreWeakPoint);
+  }
+});
+
+test('procedural chest lid pivots independently and pedestal books remain visible', () => {
+  const chest = createChestMesh();
+  const lid = chest.lidGroup.children[0];
+  chest.root.updateMatrixWorld(true);
+  const before = lid.getWorldPosition(new THREE.Vector3());
+  chest.lidGroup.rotation.x = -1.25;
+  chest.root.updateMatrixWorld(true);
+  const after = lid.getWorldPosition(new THREE.Vector3());
+  assert.ok(after.distanceTo(before) > 0.1);
+  assert.ok(after.y > before.y);
+  assert.equal(chest.lidGroup.parent, chest.root);
+  const undersideOrigin = chest.lidGroup.localToWorld(new THREE.Vector3(0, -1, 0.38));
+  const undersideDirection = new THREE.Vector3(0, 1, 0).transformDirection(chest.lidGroup.matrixWorld);
+  const undersideRay = new THREE.Raycaster(undersideOrigin, undersideDirection);
+  assert.ok(undersideRay.intersectObjects(chest.lidGroup.children).length > 0);
+
+  const pedestal = createPedestalMesh({ kind: 'upgrade', upgradeId: 'w_twin_arc' });
+  let visibleMeshes = 0;
+  pedestal.displayGroup.traverse((object) => {
+    if (object instanceof THREE.Mesh && object.visible) visibleMeshes++;
+  });
+  assert.ok(visibleMeshes >= 4);
+});
+
+test('procedural mimics retain their camouflage reveal and bosses their weak points', () => {
+  for (const kind of ['tree_mimic', 'ice_mimic'] as const) {
+    const rig = createEnemyRig(kind, testTextures());
+    assert.ok(rig.camouflageMesh);
+    rig.setCamouflageVisible?.(true);
+    assert.equal(rig.bodyGroup.visible, false);
+    assert.equal(rig.camouflageMesh.visible, true);
+    rig.setCamouflageVisible?.(false);
+    assert.equal(rig.bodyGroup.visible, true);
+    assert.equal(rig.camouflageMesh.visible, false);
+  }
+  for (const kind of ['boss_golem', 'boss_dragon', 'stone_construct', 'robot_sniper'] as const) {
+    const rig = createEnemyRig(kind, testTextures());
+    assert.ok(rig.coreWeakPoint, kind);
+    assert.equal(rig.coreWeakPoint.parent, rig.bodyGroup, kind);
   }
 });
