@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { Atmosphere } from './atmosphere';
+
+test('realm effects update without accumulating objects and release their resources', () => {
+  const scene = new THREE.Scene();
+  const atmosphere = new Atmosphere();
+  scene.add(atmosphere.group);
+  const particles = atmosphere.group.children.find((child) => child instanceof THREE.Points);
+  const shafts = atmosphere.group.children.find((child) => child instanceof THREE.InstancedMesh);
+  const mist = atmosphere.group.children.filter((child) => child instanceof THREE.Sprite);
+  assert.ok(particles instanceof THREE.Points);
+  assert.ok(shafts instanceof THREE.InstancedMesh);
+  assert.ok(mist.length > 0);
+  const color = particles.material.color.getHex();
+  const before = mist[0].position.clone();
+  atmosphere.setMap(4);
+  atmosphere.update(10);
+  assert.notEqual(particles.material.color.getHex(), color);
+  assert.ok(!mist[0].position.equals(before));
+  const positions = particles.geometry.getAttribute('position');
+  const snowHeight = positions.getY(3);
+  atmosphere.update(11);
+  assert.ok(positions.getY(3) < snowHeight);
+  assert.equal(atmosphere.group.children.length, mist.length + 2);
+  assert.equal(shafts.material.depthWrite, false);
+  assert.equal(mist[0].material.depthWrite, false);
+  let geometryDisposed = false;
+  let textureDisposed = false;
+  particles.geometry.addEventListener('dispose', () => { geometryDisposed = true; });
+  mist[0].material.map?.addEventListener('dispose', () => { textureDisposed = true; });
+  atmosphere.dispose();
+  assert.equal(atmosphere.group.parent, null);
+  assert.ok(geometryDisposed);
+  assert.ok(textureDisposed);
+});

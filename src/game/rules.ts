@@ -68,7 +68,8 @@ export const MAPS: Record<MapId, MapSpec> = {
     bossKind: 'boss_hellhound',
     bossName: 'The HellHound',
     skyHex: 0x04070e,
-    fogDensity: 0.024,
+    fogHex: 0x101020,
+    fogDensity: 0.026,
     groundTint: 0x7c8a99,
     accentHex: 0x8b5cf6,
     enemyHpMult: 1.0,
@@ -85,7 +86,8 @@ export const MAPS: Record<MapId, MapSpec> = {
     bossKind: 'boss_guardian',
     bossName: 'The Guardian',
     skyHex: 0x070a11,
-    fogDensity: 0.026,
+    fogHex: 0x102126,
+    fogDensity: 0.029,
     groundTint: 0x67707e,
     accentHex: 0x38bdf8,
     enemyHpMult: 1.24,
@@ -102,7 +104,8 @@ export const MAPS: Record<MapId, MapSpec> = {
     bossKind: 'boss_dragon',
     bossName: 'The Dragon',
     skyHex: 0x130406,
-    fogDensity: 0.023,
+    fogHex: 0x29100d,
+    fogDensity: 0.026,
     groundTint: 0x8d5252,
     accentHex: 0xef4444,
     enemyHpMult: 1.48,
@@ -119,7 +122,8 @@ export const MAPS: Record<MapId, MapSpec> = {
     bossKind: 'boss_cain',
     bossName: 'Cain, Warden of Treachery',
     skyHex: 0x040d17,
-    fogDensity: 0.023,
+    fogHex: 0x142935,
+    fogDensity: 0.025,
     groundTint: 0x7fb4d1,
     accentHex: 0x22d3ee,
     enemyHpMult: 1.72,
@@ -136,7 +140,8 @@ export const MAPS: Record<MapId, MapSpec> = {
     bossKind: 'boss_satan',
     bossName: 'Satan, Lord of the Abyss',
     skyHex: 0x0c0204,
-    fogDensity: 0.02,
+    fogHex: 0x280a12,
+    fogDensity: 0.023,
     groundTint: 0x75404b,
     accentHex: 0xe11d48,
     enemyHpMult: 1.85,
@@ -1089,6 +1094,56 @@ export const WEARABLES: Record<WearableId, WearableSpec> = {
     mrPct: 0.12,
     accentHex: '#22d3ee',
     accentInt: 0x22d3ee,
+  },
+  ritual_bone: {
+    id: 'ritual_bone', name: 'Ritual Bone', shortDesc: '10% Armor · +15 HP',
+    passiveDesc: 'A bone from the clearing grants 15 maximum health.',
+    armorPct: 0.1, mrPct: 0, accentHex: '#d6d3b2', accentInt: 0xd6d3b2,
+  },
+  limbo_lantern: {
+    id: 'limbo_lantern', name: 'Lantern of Limbo', shortDesc: '20% MR · +10% Speed',
+    passiveDesc: 'The lost flame grants 10% movement speed.',
+    armorPct: 0, mrPct: 0.2, accentHex: '#8dd8d8', accentInt: 0x8dd8d8,
+  },
+  forge_heart: {
+    id: 'forge_heart', name: 'Forge Heart', shortDesc: '20% Armor · +10% Damage',
+    passiveDesc: 'The furnace heart grants 10% weapon damage.',
+    armorPct: 0.2, mrPct: 0, accentHex: '#fb923c', accentInt: 0xfb923c,
+  },
+  traitors_mirror: {
+    id: 'traitors_mirror', name: "Traitor's Mirror", shortDesc: '15% MR · 10% Haste',
+    passiveDesc: 'A frozen reflection reduces attack and dash cooldowns by 10%.',
+    armorPct: 0, mrPct: 0.15, accentHex: '#a5f3fc', accentInt: 0xa5f3fc,
+  },
+  abyssal_seal: {
+    id: 'abyssal_seal', name: 'Abyssal Seal', shortDesc: '12% Armor / MR · +20% Healing',
+    passiveDesc: 'The broken seal increases potion healing by 20%.',
+    armorPct: 0.12, mrPct: 0.12, accentHex: '#e879a5', accentInt: 0xe879a5,
+  },
+  ritual_ash: {
+    id: 'ritual_ash', name: 'Ashen Reliquary', shortDesc: '15% Armor · +10% Healing',
+    passiveDesc: 'Ash from the ritual strengthens potion healing by 10%.',
+    armorPct: 0.15, mrPct: 0, accentHex: '#d8b8a0', accentInt: 0xd8b8a0,
+  },
+  pilgrim_charm: {
+    id: 'pilgrim_charm', name: "Pilgrim's Charm", shortDesc: '15% MR · +10 HP',
+    passiveDesc: 'A charm carried through Limbo grants 10 maximum health.',
+    armorPct: 0, mrPct: 0.15, accentHex: '#8ec5bd', accentInt: 0x8ec5bd,
+  },
+  slag_crown: {
+    id: 'slag_crown', name: 'Slag Crown', shortDesc: '10% Armor / MR · +6% Damage',
+    passiveDesc: 'A crown forged in Violence grants 6% weapon damage.',
+    armorPct: 0.1, mrPct: 0.1, accentHex: '#e9954f', accentInt: 0xe9954f,
+  },
+  rime_shroud: {
+    id: 'rime_shroud', name: 'Rime Shroud', shortDesc: '15% MR · +8% Speed',
+    passiveDesc: 'A Treachery-woven shroud grants 8% movement speed.',
+    armorPct: 0, mrPct: 0.15, accentHex: '#b2e8f4', accentInt: 0xb2e8f4,
+  },
+  hellbound_idol: {
+    id: 'hellbound_idol', name: 'Hellbound Idol', shortDesc: '10% Armor / MR · 8% Haste',
+    passiveDesc: 'The abyssal idol reduces attack and dash cooldowns by 8%.',
+    armorPct: 0.1, mrPct: 0.1, accentHex: '#db7187', accentInt: 0xdb7187,
   },
 };
 
@@ -2499,6 +2554,26 @@ export const UPGRADE_TREE: Record<UpgradeNodeId, UpgradeNodeSpec> = {
     requires: ['w_explosive'],
     accentHex: '#c084fc',
   },
+  w_sanguine: {
+    id: 'w_sanguine',
+    category: 'weapon',
+    name: 'Tome of Sanguine Iron',
+    desc: 'Increases weapon damage by 10% per rank.',
+    tier: 1,
+    maxRank: 2,
+    requires: [],
+    accentHex: '#ef4444',
+  },
+  w_ritual_haste: {
+    id: 'w_ritual_haste', category: 'weapon', name: 'Tome of Quickened Rites',
+    desc: 'Reduces attack and dash cooldowns by 5% per rank.',
+    tier: 1, maxRank: 2, requires: [], accentHex: '#e7aa65',
+  },
+  w_phantom_stride: {
+    id: 'w_phantom_stride', category: 'weapon', name: 'Tome of Wandering',
+    desc: 'Increases movement speed by 6% per rank.',
+    tier: 1, maxRank: 2, requires: [], accentHex: '#7dd3c7',
+  },
 
   // --- Character Evolution Tree (Shrines dropped after Boss Kills!) ---
   c_awakening: {
@@ -2581,6 +2656,26 @@ export const UPGRADE_TREE: Record<UpgradeNodeId, UpgradeNodeSpec> = {
     requires: ['c_double_dash', 'c_aegis'],
     accentHex: '#e11d48',
   },
+  c_graveward: {
+    id: 'c_graveward',
+    category: 'character',
+    name: 'Tome of the Graveward',
+    desc: 'Increases maximum health by 20 per rank.',
+    tier: 1,
+    maxRank: 2,
+    requires: [],
+    accentHex: '#a3b8ad',
+  },
+  c_tempered: {
+    id: 'c_tempered', category: 'character', name: 'Tome of Tempered Ice',
+    desc: 'Grants 5% Armor and Magic Resist per rank, up to the resistance cap.',
+    tier: 1, maxRank: 2, requires: [], accentHex: '#8bd5f1',
+  },
+  c_blood_script: {
+    id: 'c_blood_script', category: 'character', name: 'Tome of Blood Script',
+    desc: 'Increases potion healing by 12% per rank.',
+    tier: 1, maxRank: 2, requires: [], accentHex: '#e77990',
+  },
 };
 
 export function createDefaultCustomization(): CharacterCustomization {
@@ -2630,27 +2725,31 @@ export function computeRunStats(
   const rushBonus = rushRank > 0 ? Math.min(5, rushStacks) * 0.08 * rushRank : 0;
   const fonSpeedBonus =
     wearableId === 'force_of_nature' ? Math.min(4, fonStacks) * 0.05 : 0;
-  const visageHp = wearableId === 'spirit_visage' ? 25 : 0;
-  const healAmp = wearableId === 'spirit_visage' ? 1.35 : 1.0;
-  const hasteMult = wearableId === 'frozen_heart' ? 0.85 : 1.0;
+  const wearableHp = wearableId === 'spirit_visage' ? 25 : wearableId === 'ritual_bone' ? 15 : wearableId === 'pilgrim_charm' ? 10 : 0;
+  const healAmp = wearableId === 'spirit_visage' ? 1.35 : wearableId === 'abyssal_seal' ? 1.2 : 1.0;
+  const potionHealAmp = healAmp * (wearableId === 'ritual_ash' ? 1.1 : 1) * (1 + (upgrades.c_blood_script ?? 0) * 0.12);
+  const relicHaste = wearableId === 'frozen_heart' ? 0.85 : wearableId === 'traitors_mirror' ? 0.9 : wearableId === 'hellbound_idol' ? 0.92 : 1.0;
+  const hasteMult = relicHaste * (1 - (upgrades.w_ritual_haste ?? 0) * 0.05);
 
   const { armorPct, mrPct } = computePlayerResistances(wearableId, fonStacks, jakshoStacks);
+  const temperedBonus = (upgrades.c_tempered ?? 0) * 0.05;
+  const relicSpeed = wearableId === 'limbo_lantern' ? 0.1 : wearableId === 'rime_shroud' ? 0.08 : 0;
 
   return {
-    maxHp: BASE_PLAYER_MAX_HP + awakening * 15 + visageHp,
+    maxHp: BASE_PLAYER_MAX_HP + awakening * 15 + wearableHp + (upgrades.c_graveward ?? 0) * 20,
     maxShieldHp: aegis * 30,
     maxPotions: 3 + awakening,
-    potionHealTotal: Math.round((BASE_POTION_HEAL_TOTAL + awakening * 10) * healAmp),
+    potionHealTotal: Math.round((BASE_POTION_HEAL_TOTAL + awakening * 10) * potionHealAmp),
     potionDuration: Math.max(3.5, BASE_POTION_DURATION - awakening * 1.1),
     healAmp,
     cooldownMult: hasteMult,
-    moveSpeed: BASE_PLAYER_MOVE_SPEED * (1 + rushBonus + fonSpeedBonus),
+    moveSpeed: BASE_PLAYER_MOVE_SPEED * (1 + rushBonus + fonSpeedBonus + relicSpeed + (upgrades.w_phantom_stride ?? 0) * 0.06),
     attackRateMult: 1 + rushBonus,
     maxDashCharges: 1 + doubleDash,
     dashCooldown: BASE_PLAYER_DASH_COOLDOWN * (doubleDash > 0 ? 0.8 : 1.0) * hasteMult,
     orbitalCount: (upgrades.w_orbit ?? 0) * 2,
-    armorPct,
-    mrPct,
+    armorPct: Math.min(PLAYER_RESIST_CAP, armorPct + temperedBonus),
+    mrPct: Math.min(PLAYER_RESIST_CAP, mrPct + temperedBonus),
   };
 }
 

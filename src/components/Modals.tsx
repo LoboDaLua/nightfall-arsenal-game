@@ -1,4 +1,5 @@
 import type { HudSnapshot } from '../game/types';
+import { WEARABLES } from '../game/rules';
 
 interface PauseModalProps {
   hud: HudSnapshot;
@@ -24,6 +25,11 @@ export function PauseModal({ hud, onResume, onRestart, onTitle }: PauseModalProp
         </h2>
         <div className="mt-1 text-xs font-bold uppercase tracking-widest text-slate-300 tabular-nums">
           Map {hud.mapId}: {hud.mapName}
+        </div>
+        <div className="mt-3 text-xs leading-relaxed text-slate-300 tabular-nums" data-testid="hud-resists">
+          ARM {Math.round(hud.armorPct * 100)}% · MR {Math.round(hud.mrPct * 100)}%
+          <br />
+          {hud.wearableId ? `Relic: ${WEARABLES[hud.wearableId].name}` : 'Relic: Empty'} · Score {hud.score}
         </div>
         <div className="mt-5 flex flex-col gap-3">
           <button

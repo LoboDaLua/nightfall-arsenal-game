@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createEnemyRig, createMapArena, createPlayerRig, createWeaponMesh } from './models';
+import { ENEMY_ARCHETYPES, WEAPONS } from './rules';
+import type { EnemyKind, WeaponId } from './types';
+import type { ProceduralTextures } from './textures';
+
+function testTextures(): ProceduralTextures {
+  const texture = new THREE.CanvasTexture();
+  return {
+    groundColor: texture, groundBump: texture, stoneColor: texture, stoneTileFloor: texture,
+    hellGrate: texture, hellGrateEmissive: texture, bloodSplatter: texture, iceFloor: texture,
+    barkColor: texture, metalHazard: texture, contactShadow: texture, dispose: () => texture.dispose(),
+  };
+}
+
+test('terrain triangles beneath the playable arena stay flat', () => {
+  for (const mapId of [1, 2] as const) {
+    const arena = createMapArena(mapId, testTextures(), true);
+    const ground = arena.group.children.find(
+      (object) => object instanceof THREE.Mesh && object.geometry instanceof THREE.PlaneGeometry &&
+        object.geometry.parameters.width === 130
+    );
+    assert.ok(ground instanceof THREE.Mesh);
+    const geometry = ground.geometry;
+    const positions = geometry.getAttribute('position');
+    const indices = geometry.getIndex();
+    assert.ok(indices);
+    for (let i = 0; i < indices.count; i += 3) {
+      const vertices = [indices.getX(i), indices.getX(i + 1), indices.getX(i + 2)];
+      const xs = vertices.map((index) => positions.getX(index));
+      const zs = vertices.map((index) => positions.getZ(index));
+      const nearestX = Math.max(Math.min(...xs), Math.min(0, Math.max(...xs)));
+      const nearestZ = Math.max(Math.min(...zs), Math.min(0, Math.max(...zs)));
+      if (Math.hypot(nearestX, nearestZ) <= 23.5) {
+        for (const index of vertices) assert.ok(Math.abs(positions.getY(index)) < 1e-6);
+      }
+    }
+  }
+});
+
+test('crossing hell grates have separate depths', () => {
+  const arena = createMapArena(5, testTextures(), true);
+  const grates = arena.group.children.filter((object) =>
+    object instanceof THREE.Group && object.children.some((child) =>
+      child instanceof THREE.Mesh && child.geometry instanceof THREE.PlaneGeometry &&
+      child.geometry.parameters.width === 2.8 && child.geometry.parameters.height === 36
+    )
+  );
+  assert.equal(grates.length, 2);
+  assert.ok(Math.abs(grates[0].position.y - grates[1].position.y) >= 0.04);
+});
+
+test('all enemies and weapons construct visible procedural geometry without imported rigs', () => {
+  for (const kind of Object.keys(ENEMY_ARCHETYPES) as EnemyKind[]) {
+    const rig = createEnemyRig(kind, testTextures());
+    let meshes = 0;
+    rig.bodyGroup.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        assert.equal(object instanceof THREE.SkinnedMesh, false, kind);
+        assert.ok(object.geometry.getAttribute('position').count > 0, kind);
+        meshes++;
+      }
+    });
+    assert.ok(meshes > 0, kind);
+  }
+  for (const id of Object.keys(WEAPONS) as WeaponId[]) {
+    const weapon = createWeaponMesh(id);
+    assert.ok(weapon.children.length > 0, id);
+    assert.ok(weapon.children.every((child) => child.visible), id);
+  }
+});
+
+test('procedural player customization and enemy gaits remain functional', () => {
+  const player = createPlayerRig(testTextures());
+  player.applyCustomization({ skinColor: '#a66b55', gender: 'female', clothing: 'hunter_coat' });
+  assert.equal(player.leftLeg.position.y, 0.6);
+  assert.ok(player.cloakTail.geometry instanceof THREE.ExtrudeGeometry);
+
+  for (const kind of ['zombie_sword', 'spider', 'wolf'] as const) {
+    const rig = createEnemyRig(kind, testTextures());
+    assert.ok(rig.updateAnimation);
+    const before: number[] = [];
+    rig.bodyGroup.traverse((object) => before.push(object.rotation.x));
+    rig.updateAnimation(0.1, true);
+    const after: number[] = [];
+    rig.bodyGroup.traverse((object) => after.push(object.rotation.x));
+    assert.ok(after.some((angle, index) => angle !== before[index]), kind);
+  }
+});

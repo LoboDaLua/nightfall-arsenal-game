@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
+import { Atmosphere } from './atmosphere';
+import { gamepadStick } from './gamepad';
+import { GodRays } from './godRays';
 import {
   LATIN_INCANTATIONS,
   LIMBO_PUZZLE_STEPS,
@@ -13,6 +16,9 @@ import {
   TREACHERY_PILLAR_POSITIONS,
   TREACHERY_SEAL_PYLONS,
   VIOLENCE_FORGE_STEPS,
+  findLimboWaypoint,
+  firstWallHit,
+  limboProjectileCanReach,
   getSatanPartForHp,
   isOnBlackIce,
   resolveCircleWallCollisions,
@@ -136,6 +142,9 @@ interface ActiveEnemy {
   koTimer: number;
   squashY: number;
   disguised: boolean;
+  navWaypoint: { x: number; z: number } | null;
+  navTimer: number;
+  navGateState: number;
 }
 
 type ProjectileKind =
@@ -375,6 +384,8 @@ export class GameEngine {
 
   private playerRig: PlayerRig;
   private arena: ArenaEnvironment;
+  private atmosphere: Atmosphere;
+  private godRays: GodRays | null = null;
   private playerAimLine: THREE.Line;
 
   private particles: Particle[] = [];
@@ -514,6 +525,12 @@ export class GameEngine {
   private touchAimX = 0;
   private touchAimZ = 0;
   private touchControlsEnabled = false;
+  private gamepadMoveX = 0;
+  private gamepadMoveZ = 0;
+  private gamepadAimX = 0;
+  private gamepadAimZ = 0;
+  private gamepadButtons: boolean[] = [];
+  private gamepadMenuDirection = 0;
 
   // Wave & score state
   private wave = 1;
@@ -566,23 +583,24 @@ export class GameEngine {
     })();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: false,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const rect = container.getBoundingClientRect();
     const w = Math.max(1, rect.width || window.innerWidth);
     const h = Math.max(1, rect.height || window.innerHeight);
-    this.renderer.setSize(w, h);
+    this.setRenderSize(w, h);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.imageRendering = 'pixelated';
     this.renderer.domElement.setAttribute('data-testid', 'game-canvas');
     container.appendChild(this.renderer.domElement);
 
@@ -638,7 +656,14 @@ export class GameEngine {
     this.textures = createProceduralTextures(maxAniso);
     this.arena = createMapArena(1, this.textures, this.isSoftwareGl);
     this.scene.add(this.arena.group);
+    this.atmosphere = new Atmosphere();
+    this.scene.add(this.atmosphere.group);
     this.applyMapAtmosphere(1);
+    if (new URLSearchParams(window.location.search).get('godrays') === '1') {
+      this.godRays = new GodRays(this.renderer, this.scene, this.camera);
+      const size = this.renderer.getSize(new THREE.Vector2());
+      this.godRays.setSize(size.x, size.y);
+    }
 
     this.playerRig = createPlayerRig(this.textures, this.customization);
     this.scene.add(this.playerRig.root);
@@ -697,7 +722,7 @@ export class GameEngine {
         const ch = Math.max(1, Math.floor(entry.contentRect.height));
         this.camera.aspect = cw / ch;
         this.camera.updateProjectionMatrix();
-        this.renderer.setSize(cw, ch);
+        this.setRenderSize(cw, ch);
       }
     });
     this.resizeObserver.observe(container);
@@ -913,7 +938,8 @@ export class GameEngine {
   private applyMapAtmosphere(mapId: MapId): void {
     const spec = MAPS[mapId];
     this.scene.background = new THREE.Color(spec.skyHex);
-    this.scene.fog = new THREE.FogExp2(spec.skyHex, spec.fogDensity);
+    this.scene.fog = new THREE.FogExp2(spec.fogHex, spec.fogDensity);
+    this.atmosphere.setMap(mapId);
   }
 
   private loadMap(mapId: MapId): void {
@@ -1010,6 +1036,14 @@ export class GameEngine {
     dom.addEventListener('contextmenu', this.handleContextMenu);
   }
 
+  private setRenderSize(width: number, height: number): void {
+    const scale = Math.min(1, 640 / width, 480 / height);
+    const renderWidth = Math.max(1, Math.round(width * scale));
+    const renderHeight = Math.max(1, Math.round(height * scale));
+    this.renderer.setSize(renderWidth, renderHeight, false);
+    this.godRays?.setSize(renderWidth, renderHeight);
+  }
+
   private unbindInputListeners(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
@@ -1028,10 +1062,12 @@ export class GameEngine {
 
   private handleWindowBlur = (): void => {
     this.keys.clear();
+    this.touchMoveX = this.touchMoveZ = 0;
+    this.gamepadMoveX = this.gamepadMoveZ = 0;
   };
 
   private handleVisibilityChange = (): void => {
-    if (document.hidden) this.keys.clear();
+    if (document.hidden) this.handleWindowBlur();
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -1074,17 +1110,17 @@ export class GameEngine {
     if (code === 'Space' || code === 'ShiftLeft') {
       e.preventDefault();
       this.bufferedDash = 0.14;
-    } else if (code === 'KeyJ') {
+    } else if (code === 'KeyJ' || code === 'KeyC') {
       this.bufferedPrimary = 0.14;
-    } else if (code === 'KeyK') {
+    } else if (code === 'KeyK' || code === 'KeyV') {
       this.bufferedSecondary = 0.14;
-    } else if (code === 'KeyH') {
+    } else if (code === 'KeyH' || code === 'KeyR') {
       this.usePotion();
     } else if (code === 'KeyE') {
       this.interactNearest();
     } else if (code === 'KeyF') {
       this.triggerParry();
-    } else if (code === 'KeyG') {
+    } else if (code === 'KeyG' || code === 'KeyT') {
       this.triggerNextWave();
     } else if (code === 'KeyQ') {
       this.cycleWeapon(1);
@@ -2338,6 +2374,7 @@ export class GameEngine {
     if (this.screen !== 'playing') return;
     this.screen = 'paused';
     this.keys.clear();
+    this.touchMoveX = this.touchMoveZ = 0;
     this.hideAllCombatDom();
     this.syncBodyState();
     this.emitHud();
@@ -2509,6 +2546,7 @@ export class GameEngine {
 
   private clearDynamicEntities(): void {
     for (const e of this.enemies) {
+      e.rig.dispose?.();
       this.scene.remove(e.rig.root);
       if (e.webLine) this.scene.remove(e.webLine);
       if (e.telegraphRing) this.scene.remove(e.telegraphRing);
@@ -2525,7 +2563,11 @@ export class GameEngine {
     for (const t of this.traps) this.scene.remove(t.mesh);
     this.traps.length = 0;
 
-    for (const v of this.slashVfxs) this.scene.remove(v.mesh);
+    for (const v of this.slashVfxs) {
+      this.scene.remove(v.mesh);
+      v.mesh.geometry.dispose();
+      (v.mesh.material as THREE.Material).dispose();
+    }
     this.slashVfxs.length = 0;
 
     for (const decal of this.bloodDecals) {
@@ -2559,7 +2601,8 @@ export class GameEngine {
       const dt = clampDt(rawDt);
 
       this.update(dt);
-      this.renderer.render(this.scene, this.camera);
+      if (this.godRays) this.godRays.render(this.camera, this.arena.brazierLights);
+      else this.renderer.render(this.scene, this.camera);
 
       if (this.isSoftwareGl) this.afterDraw(tick);
       else this.frameId = requestAnimationFrame(tick);
@@ -2588,8 +2631,70 @@ export class GameEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  private updateGamepad(): void {
+    const pad = !document.hidden && navigator.getGamepads
+      ? Array.from(navigator.getGamepads()).find((gamepad) => gamepad?.connected && gamepad.mapping === 'standard')
+      : null;
+    this.gamepadMoveX = this.gamepadMoveZ = this.gamepadAimX = this.gamepadAimZ = 0;
+    if (!pad) {
+      this.gamepadButtons = [];
+      this.gamepadMenuDirection = 0;
+      return;
+    }
+
+    const buttons = pad.buttons.map((button) => button.pressed);
+    const pressed = (index: number) => Boolean(buttons[index] && !this.gamepadButtons[index]);
+    const move = gamepadStick(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
+    const aim = gamepadStick(pad.axes[2] ?? 0, pad.axes[3] ?? 0);
+    const modal = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+    const inMenu = this.screen !== 'playing' || Boolean(modal);
+
+    if (inMenu) {
+      const direction = buttons[12] || buttons[14] || move.y < -0.5 || move.x < -0.5 ? -1
+        : buttons[13] || buttons[15] || move.y > 0.5 || move.x > 0.5 ? 1 : 0;
+      const menu = modal ?? document.querySelector<HTMLElement>('[data-gamepad-title]');
+      const options = menu ? Array.from(menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')) : [];
+      if (direction && direction !== this.gamepadMenuDirection && options.length) {
+        const current = options.indexOf(document.activeElement as HTMLButtonElement);
+        const next = current < 0 ? (direction > 0 ? 0 : options.length - 1)
+          : (current + direction + options.length) % options.length;
+        options[next].focus();
+      }
+      this.gamepadMenuDirection = direction;
+      if (pressed(0) && options.length) {
+        const active = options.find((option) => option === document.activeElement);
+        (active ?? options[0]).click();
+      } else if (pressed(1) || pressed(9)) {
+        if (modal?.dataset.testid === 'customization-modal') options[0]?.click();
+        else if (this.screen === 'paused') this.resume();
+      }
+    } else {
+      this.gamepadMenuDirection = 0;
+      this.gamepadMoveX = move.x;
+      this.gamepadMoveZ = move.y;
+      this.gamepadAimX = aim.x;
+      this.gamepadAimZ = aim.y;
+      if (Math.hypot(move.x, move.y, aim.x, aim.y) > 0.1) this.hasMouseMoved = false;
+      if (pressed(9)) this.pause();
+      else {
+        if (pressed(0)) this.interactNearest();
+        if (pressed(1) || pressed(6)) this.triggerDash();
+        if (pressed(2) || pressed(5)) this.triggerPrimary();
+        if (pressed(3) || pressed(7)) this.triggerSecondary();
+        if (pressed(4)) this.triggerParry();
+        if (pressed(12)) this.triggerNextWave();
+        if (pressed(13)) this.usePotion();
+        if (pressed(14)) this.cycleWeapon(-1);
+        if (pressed(15)) this.cycleWeapon(1);
+      }
+    }
+    this.gamepadButtons = buttons;
+  }
+
   private update(dt: number): void {
+    this.updateGamepad();
     const t = this.clock.elapsedTime;
+    this.atmosphere.update(t);
     for (let i = 0; i < this.arena.brazierLights.length; i++) {
       const flicker = 5.4 + Math.sin(t * 7.5 + i * 2.1) * 1.1 + Math.sin(t * 17.3 + i) * 0.45;
       this.arena.brazierLights[i].intensity = flicker;
@@ -2642,6 +2747,7 @@ export class GameEngine {
       this.playerRig.bodyGroup.position.y = Math.sin(t * 2.4) * 0.06;
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
+        e.rig.updateAnimation?.(dt, false);
         e.rig.bodyGroup.position.y = Math.sin(t * 2.8 + i) * 0.05;
         e.rig.root.rotation.y = Math.atan2(-e.x, -e.z);
         if (e.rig.coreWeakPoint) e.rig.coreWeakPoint.rotation.y += dt * 2.4;
@@ -2949,8 +3055,8 @@ export class GameEngine {
       this.playerRig.boostAura.scale.setScalar(1 + Math.sin(this.clock.elapsedTime * 8) * 0.08);
     }
 
-    let moveX = this.touchMoveX;
-    let moveZ = this.touchMoveZ;
+    let moveX = this.touchMoveX + this.gamepadMoveX;
+    let moveZ = this.touchMoveZ + this.gamepadMoveZ;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ -= 1;
@@ -3025,7 +3131,9 @@ export class GameEngine {
       }
     }
 
-    if (Math.hypot(this.touchAimX, this.touchAimZ) > 0.25) {
+    if (Math.hypot(this.gamepadAimX, this.gamepadAimZ) > 0.1) {
+      this.playerFacing = Math.atan2(this.gamepadAimX, this.gamepadAimZ);
+    } else if (Math.hypot(this.touchAimX, this.touchAimZ) > 0.25) {
       this.playerFacing = Math.atan2(this.touchAimX, this.touchAimZ);
     } else if (this.hasMouseMoved && !this.touchControlsEnabled) {
       const dx = this.pointerWorldX - this.playerX;
@@ -3242,11 +3350,13 @@ export class GameEngine {
 
   private scalePlayerDamage(base: number): number {
     const rageMult = this.boostRageTimer > 0 ? 1.45 : 1.0;
-    return Math.round(base * rageMult);
+    const tomeMult = 1 + (this.activeUpgrades.w_sanguine ?? 0) * 0.1;
+    const relicMult = this.wearableId === 'forge_heart' ? 1.1 : this.wearableId === 'slag_crown' ? 1.06 : 1;
+    return Math.round(base * rageMult * tomeMult * relicMult);
   }
 
   private resolveTargetPoint(maxDist = 14): { x: number; z: number } {
-    if (this.hasMouseMoved && !this.touchControlsEnabled) {
+    if (this.hasMouseMoved && !this.touchControlsEnabled && Math.hypot(this.gamepadAimX, this.gamepadAimZ) < 0.1) {
       const dx = this.pointerWorldX - this.playerX;
       const dz = this.pointerWorldZ - this.playerZ;
       const d = Math.hypot(dx, dz);
@@ -4246,6 +4356,11 @@ export class GameEngine {
 
   private spawnEnemyAt(kind: EnemyKind, x: number, z: number): ActiveEnemy {
     const spec = ENEMY_ARCHETYPES[kind];
+    if (this.mapId === 2) {
+      const position = resolveCircleWallCollisions({ x, z }, spec.radius, LIMBO_WALLS, this.limboUnlockedGates);
+      x = position.x;
+      z = position.z;
+    }
     const mapSpec = MAPS[this.mapId];
     const rig = createEnemyRig(kind, this.textures);
     rig.root.position.set(x, 0, z);
@@ -4308,6 +4423,9 @@ export class GameEngine {
       koTimer: 0,
       squashY: 1,
       disguised,
+      navWaypoint: null,
+      navTimer: 0,
+      navGateState: -1,
     };
     this.enemies.push(enemy);
     return enemy;
@@ -4317,6 +4435,7 @@ export class GameEngine {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       const spec = ENEMY_ARCHETYPES[e.kind];
+      e.rig.updateAnimation?.(dt, e.state === 'chase');
 
       e.ghostHp = THREE.MathUtils.damp(e.ghostHp, Math.max(0, e.hp), 8.5, dt);
       if (e.recentHitTimer > 0) e.recentHitTimer = Math.max(0, e.recentHitTimer - dt);
@@ -4331,6 +4450,7 @@ export class GameEngine {
         e.vx *= Math.exp(-8 * dt);
         e.vz *= Math.exp(-8 * dt);
         if (e.koTimer <= 0) {
+          e.rig.dispose?.();
           this.scene.remove(e.rig.root);
           this.enemies.splice(i, 1);
         }
@@ -4426,6 +4546,14 @@ export class GameEngine {
       const dist = Math.hypot(dx, dz);
       const dirToPlayer = normalize2D(dx, dz);
       const desiredFacing = Math.atan2(dx, dz);
+      const wallBlocksSight = this.mapId === 2 && Boolean(firstWallHit(
+        { x: e.x, z: e.z }, { x: this.playerX, z: this.playerZ },
+        0, LIMBO_WALLS, this.limboUnlockedGates,
+      ));
+      const wallBlocksMovement = this.mapId === 2 && Boolean(firstWallHit(
+        { x: e.x, z: e.z }, { x: this.playerX, z: this.playerZ },
+        Math.max(0, spec.radius - 0.01), LIMBO_WALLS, this.limboUnlockedGates,
+      ));
 
       if (e.disguised) {
         if (dist < 4.5) {
@@ -4468,8 +4596,11 @@ export class GameEngine {
             { x: this.playerX + Math.sin(destAngle) * destDist, z: this.playerZ + Math.cos(destAngle) * destDist },
             spec.radius
           );
-          e.x = dest.x;
-          e.z = dest.z;
+          const safeDest = this.mapId === 2
+            ? resolveCircleWallCollisions(dest, spec.radius, LIMBO_WALLS, this.limboUnlockedGates)
+            : dest;
+          e.x = safeDest.x;
+          e.z = safeDest.z;
           e.rig.root.visible = true;
           e.state = 'chase';
           e.phaseCooldown = 4.5;
@@ -4521,7 +4652,27 @@ export class GameEngine {
           continue;
         }
 
-        if (e.kind === 'robot_pistol' || e.kind === 'robot_sniper' || e.kind === 'robot_pyro') {
+        if (wallBlocksMovement) {
+          e.navTimer -= dt;
+          if (e.navTimer <= 0 || e.navGateState !== this.limboUnlockedGates ||
+            (e.navWaypoint && Math.hypot(e.navWaypoint.x - e.x, e.navWaypoint.z - e.z) < 0.4)) {
+            const target = resolveCircleWallCollisions(
+              { x: this.playerX, z: this.playerZ }, spec.radius + 0.1, LIMBO_WALLS, this.limboUnlockedGates,
+            );
+            e.navWaypoint = findLimboWaypoint({ x: e.x, z: e.z }, target, spec.radius, this.limboUnlockedGates);
+            e.navTimer = 0.65;
+            e.navGateState = this.limboUnlockedGates;
+          }
+          const direction = e.navWaypoint
+            ? normalize2D(e.navWaypoint.x - e.x, e.navWaypoint.z - e.z)
+            : { x: 0, z: 0 };
+          e.vx = THREE.MathUtils.damp(e.vx, direction.x * effSpeed, 10, dt);
+          e.vz = THREE.MathUtils.damp(e.vz, direction.z * effSpeed, 10, dt);
+          if (e.navWaypoint) {
+            const navFacing = Math.atan2(direction.x, direction.z);
+            e.facing += shortestAngleDiff(e.facing, navFacing) * Math.min(1, turnSpeed * dt);
+          }
+        } else if (e.kind === 'robot_pistol' || e.kind === 'robot_sniper' || e.kind === 'robot_pyro') {
           const idealDist = e.kind === 'robot_sniper' ? 13.5 : e.kind === 'robot_pyro' ? 6.5 : 8.5;
           let mx = 0;
           let mz = 0;
@@ -4568,6 +4719,7 @@ export class GameEngine {
 
         const canTrigger =
           dist <= spec.attackRange &&
+          !wallBlocksSight &&
           e.attackCooldown <= 0 &&
           (spec.isBoss || this.activeAttackTokens < MAX_ATTACK_TOKENS) &&
           Math.hypot(e.x, e.z) <= ARENA_RADIUS + 0.5;
@@ -4736,7 +4888,7 @@ export class GameEngine {
         }
         if (!e.chargeHitDone) {
           const hitRad = PLAYER_RADIUS + spec.radius * 0.9;
-          if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= hitRad) {
+          if (!wallBlocksSight && Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= hitRad) {
             e.chargeHitDone = true;
             this.hurtPlayer(Math.round(spec.attackDamage * e.damageMult), e.x, e.z, spec.damageType, e);
             this.spawnParticles(this.playerX, 0.9, this.playerZ, 10, 0xf97316, 7);
@@ -4757,8 +4909,17 @@ export class GameEngine {
       } else if (e.state === 'leap') {
         e.stateTimer -= dt;
         const p = 1 - Math.max(0, e.stateTimer / 0.28);
-        e.x = THREE.MathUtils.lerp(e.leapStartX, e.leapTargetX, p);
-        e.z = THREE.MathUtils.lerp(e.leapStartZ, e.leapTargetZ, p);
+        const next = {
+          x: THREE.MathUtils.lerp(e.leapStartX, e.leapTargetX, p),
+          z: THREE.MathUtils.lerp(e.leapStartZ, e.leapTargetZ, p),
+        };
+        const hit = this.mapId === 2
+          ? firstWallHit({ x: e.x, z: e.z }, next, Math.max(0, spec.radius - 0.01), LIMBO_WALLS, this.limboUnlockedGates)
+          : null;
+        const t = hit ? Math.max(0, hit.t - 0.001) : 1;
+        e.x += (next.x - e.x) * t;
+        e.z += (next.z - e.z) * t;
+        if (hit) e.stateTimer = 0;
         e.rig.bodyGroup.position.y =
           e.kind === 'cinder_hound' || e.kind === 'demon_dog' || e.kind === 'wolf'
             ? Math.sin(p * Math.PI) * 0.9
@@ -4781,7 +4942,10 @@ export class GameEngine {
               : e.kind === 'plague_frog'
               ? 1.35
               : 1.55;
-          if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= hitRad) {
+          if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= hitRad &&
+            (this.mapId !== 2 || !firstWallHit(
+              { x: e.x, z: e.z }, { x: this.playerX, z: this.playerZ }, 0, LIMBO_WALLS, this.limboUnlockedGates,
+            ))) {
             this.hurtPlayer(Math.round(spec.attackDamage * e.damageMult), e.x, e.z, spec.damageType, e);
           }
           if (e.kind === 'boss_hellhound') {
@@ -4840,8 +5004,17 @@ export class GameEngine {
       }
 
       if (e.state !== 'leap') {
+        const previous = { x: e.x, z: e.z };
         e.x += e.vx * dt;
         e.z += e.vz * dt;
+        if (this.mapId === 2) {
+          const hit = firstWallHit(previous, { x: e.x, z: e.z }, Math.max(0, spec.radius - 0.01), LIMBO_WALLS, this.limboUnlockedGates);
+          if (hit) {
+            const t = Math.max(0, hit.t - 0.001);
+            e.x = previous.x + (e.x - previous.x) * t;
+            e.z = previous.z + (e.z - previous.z) * t;
+          }
+        }
         for (let j = i - 1; j >= 0; j--) {
           const other = this.enemies[j];
           if (other.state === 'ko' || other.state === 'leap' || other.state === 'phase') continue;
@@ -4850,14 +5023,31 @@ export class GameEngine {
           const minSep = spec.radius + ENEMY_ARCHETYPES[other.kind].radius;
           const d = Math.hypot(sdx, sdz);
           if (d > 0.001 && d < minSep) {
+            if (this.mapId === 2 && firstWallHit(
+              { x: e.x, z: e.z }, { x: other.x, z: other.z }, 0, LIMBO_WALLS, this.limboUnlockedGates,
+            )) continue;
             const push = (minSep - d) * 0.5;
+            const previousE = { x: e.x, z: e.z };
+            const previousOther = { x: other.x, z: other.z };
             e.x += (sdx / d) * push;
             e.z += (sdz / d) * push;
             other.x -= (sdx / d) * push;
             other.z -= (sdz / d) * push;
+            if (this.mapId === 2) {
+              const eHit = firstWallHit(previousE, { x: e.x, z: e.z }, Math.max(0, spec.radius - 0.01), LIMBO_WALLS, this.limboUnlockedGates);
+              const otherHit = firstWallHit(previousOther, { x: other.x, z: other.z }, Math.max(0, ENEMY_ARCHETYPES[other.kind].radius - 0.01), LIMBO_WALLS, this.limboUnlockedGates);
+              if (eHit) {
+                e.x = previousE.x + (e.x - previousE.x) * Math.max(0, eHit.t - 0.001);
+                e.z = previousE.z + (e.z - previousE.z) * Math.max(0, eHit.t - 0.001);
+              }
+              if (otherHit) {
+                other.x = previousOther.x + (other.x - previousOther.x) * Math.max(0, otherHit.t - 0.001);
+                other.z = previousOther.z + (other.z - previousOther.z) * Math.max(0, otherHit.t - 0.001);
+              }
+            }
           }
         }
-        if (this.mapId === 2 && !spec.isBoss) {
+        if (this.mapId === 2) {
           const resolved = resolveCircleWallCollisions(
             { x: e.x, z: e.z },
             spec.radius,
@@ -4886,7 +5076,10 @@ export class GameEngine {
     soundEngine.playExplosion();
     this.spawnParticles(e.x, 0.9, e.z, 26, 0xa3e635, 9.5);
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.4);
-    if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= 3.4) {
+    if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= 3.4 &&
+      (this.mapId !== 2 || !firstWallHit(
+        { x: e.x, z: e.z }, { x: this.playerX, z: this.playerZ }, 0, LIMBO_WALLS, this.limboUnlockedGates,
+      ))) {
       this.hurtPlayer(Math.round(spec.attackDamage * e.damageMult), e.x, e.z, spec.damageType, e);
     }
     this.koEnemy(e);
@@ -4948,6 +5141,9 @@ export class GameEngine {
   }
 
   private executeEnemyAttack(e: ActiveEnemy): void {
+    if (this.mapId === 2 && firstWallHit(
+      { x: e.x, z: e.z }, { x: this.playerX, z: this.playerZ }, 0, LIMBO_WALLS, this.limboUnlockedGates,
+    )) return;
     const spec = ENEMY_ARCHETYPES[e.kind];
     const dmg = Math.round(spec.attackDamage * e.damageMult);
     const fx = Math.sin(e.facing);
@@ -5746,8 +5942,14 @@ export class GameEngine {
           if (e.state === 'ko' || e.state === 'phase') continue;
           const d = Math.hypot(p.x - e.x, p.z - e.z);
           if (d <= 4.8 && d > 0.25 && !ENEMY_ARCHETYPES[e.kind].isBoss) {
-            e.x += ((p.x - e.x) / d) * 4.2 * dt;
-            e.z += ((p.z - e.z) / d) * 4.2 * dt;
+            const start = { x: e.x, z: e.z };
+            const end = { x: e.x + ((p.x - e.x) / d) * 4.2 * dt, z: e.z + ((p.z - e.z) / d) * 4.2 * dt };
+            const hit = this.mapId === 2
+              ? firstWallHit(start, end, Math.max(0, ENEMY_ARCHETYPES[e.kind].radius - 0.01), LIMBO_WALLS, this.limboUnlockedGates)
+              : null;
+            const t = hit ? Math.max(0, hit.t - 0.001) : 1;
+            e.x = start.x + (end.x - start.x) * t;
+            e.z = start.z + (end.z - start.z) * t;
           }
         }
         if (p.tickAccum >= 0.28) {
@@ -5788,6 +5990,13 @@ export class GameEngine {
 
       p.x += p.vx * dt;
       p.z += p.vz * dt;
+      const wallHit = this.mapId === 2
+        ? firstWallHit({ x: prevX, z: prevZ }, { x: p.x, z: p.z }, p.radius, LIMBO_WALLS, this.limboUnlockedGates)
+        : null;
+      if (wallHit) {
+        p.x = prevX + (p.x - prevX) * wallHit.t;
+        p.z = prevZ + (p.z - prevZ) * wallHit.t;
+      }
       p.mesh.position.set(p.x, 1.0, p.z);
 
       // Map 4 & Map 5 Cover Ice/Stone Pillars block enemy projectiles
@@ -5876,7 +6085,9 @@ export class GameEngine {
           if (enemy.state === 'ko' || enemy.state === 'phase' || p.hitIds.has(enemy.id)) continue;
           const spec = ENEMY_ARCHETYPES[enemy.kind];
           const d = distancePointToSegment2D(enemy.x, enemy.z, prevX, prevZ, p.x, p.z);
-          if (d <= spec.radius + p.radius) {
+          if (d <= spec.radius + p.radius && (this.mapId !== 2 || limboProjectileCanReach(
+            { x: prevX, z: prevZ }, { x: p.x, z: p.z }, { x: enemy.x, z: enemy.z }, this.limboUnlockedGates,
+          ))) {
             // Spectral Banshee dodges every 4th projectile unless chilled/rooted!
             if (enemy.kind === 'spectral_banshee' && enemy.chillTimer <= 0 && enemy.rootTimer <= 0) {
               enemy.projDodgeCounter += 1;
@@ -5979,7 +6190,9 @@ export class GameEngine {
         }
       } else {
         const d = distancePointToSegment2D(this.playerX, this.playerZ, prevX, prevZ, p.x, p.z);
-        if (d <= PLAYER_RADIUS + p.radius) {
+        if (d <= PLAYER_RADIUS + p.radius && (this.mapId !== 2 || limboProjectileCanReach(
+          { x: prevX, z: prevZ }, { x: p.x, z: p.z }, { x: this.playerX, z: this.playerZ }, this.limboUnlockedGates,
+        ))) {
           if (p.kind === 'enemy_acid') this.spawnHazardPool(p.x, p.z, 1.85, 0x84cc16, 8, 5.0, false, false, false, 'magic');
           else if (p.kind === 'enemy_blight' || p.kind === 'enemy_flask') this.spawnHazardPool(p.x, p.z, 2.0, 0x22c55e, 9, 3.6, false, false, false, 'magic');
           else if (p.kind === 'enemy_boulder') this.spawnHazardPool(p.x, p.z, 2.3, 0xff5500, 11, 5.5, false, false, false, 'magic');
@@ -5987,6 +6200,11 @@ export class GameEngine {
           p.mesh.visible = false;
           this.hurtPlayer(p.damage, prevX, prevZ, p.damageType);
         }
+      }
+      if (wallHit && p.active) {
+        this.spawnParticles(p.x, 1.0, p.z, 5, 0x94a3b8, 3.5);
+        p.active = false;
+        p.mesh.visible = false;
       }
     }
   }
@@ -6063,7 +6281,7 @@ export class GameEngine {
       color: colorHex, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, 0.04, z);
+    mesh.position.set(x, 0.1, z);
     this.scene.add(mesh);
     return mesh;
   }
@@ -6086,7 +6304,7 @@ export class GameEngine {
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x + Math.sin(facing) * (length * 0.5), 0.045, z + Math.cos(facing) * (length * 0.5));
+    mesh.position.set(x + Math.sin(facing) * (length * 0.5), 0.1, z + Math.cos(facing) * (length * 0.5));
     mesh.rotation.y = facing;
     this.scene.add(mesh);
     return mesh;
@@ -6378,6 +6596,8 @@ export class GameEngine {
     this.resizeObserver.disconnect();
     this.unbindInputListeners();
     this.clearDynamicEntities();
+    this.atmosphere.dispose();
+    this.godRays?.dispose();
     this.textures.dispose();
     this.envRT.dispose();
     this.renderer.dispose();

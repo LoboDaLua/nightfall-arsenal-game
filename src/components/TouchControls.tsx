@@ -82,7 +82,12 @@ export function TouchControls({
         onPointerUp={(e) => {
           if (pointerIdRef.current === e.pointerId) resetStick();
         }}
-        onPointerCancel={resetStick}
+        onPointerCancel={(e) => {
+          if (pointerIdRef.current === e.pointerId) resetStick();
+        }}
+        onLostPointerCapture={(e) => {
+          if (pointerIdRef.current === e.pointerId) resetStick();
+        }}
       >
         <div
           className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 border-sky-300 bg-sky-900/85 shadow-md"
@@ -101,7 +106,7 @@ export function TouchControls({
               e.preventDefault();
               onInteract();
             }}
-            onClick={onInteract}
+            onClick={(e) => { if (e.detail === 0) onInteract(); }}
             className="pointer-events-auto ps1-button px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-amber-200 border-amber-400"
           >
             {hud.nearbyPrompt.actionLabel}
@@ -115,7 +120,7 @@ export function TouchControls({
               e.preventDefault();
               onStartNextWave();
             }}
-            onClick={onStartNextWave}
+            onClick={(e) => { if (e.detail === 0) onStartNextWave(); }}
             className="pointer-events-auto ps1-button px-3 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-200 border-emerald-400"
           >
             {hud.wave >= hud.totalWavesInMap ? 'Summon Boss' : 'Next Wave'}
@@ -128,7 +133,7 @@ export function TouchControls({
             e.preventDefault();
             onUsePotion();
           }}
-          onClick={onUsePotion}
+          onClick={(e) => { if (e.detail === 0) onUsePotion(); }}
           className={`pointer-events-auto ps1-button px-3 py-1.5 text-[10px] font-black uppercase tracking-wider ${
             hud.potions > 0
               ? 'text-emerald-200 border-emerald-400'
@@ -144,7 +149,7 @@ export function TouchControls({
             e.preventDefault();
             onCycleWeapon();
           }}
-          onClick={onCycleWeapon}
+          onClick={(e) => { if (e.detail === 0) onCycleWeapon(); }}
           className="pointer-events-auto ps1-panel px-2.5 py-1 flex items-center gap-1.5 cursor-pointer"
           aria-label={`Active weapon ${weapon.name}, tap to swap`}
         >
@@ -164,7 +169,7 @@ export function TouchControls({
             e.preventDefault();
             onParry();
           }}
-          onClick={onParry}
+          onClick={(e) => { if (e.detail === 0) onParry(); }}
           className="ps1-button w-14 h-11 rounded-lg text-[10px] font-black uppercase tracking-wider text-yellow-200 border-yellow-400"
         >
           Parry
@@ -177,7 +182,7 @@ export function TouchControls({
             e.preventDefault();
             onDash();
           }}
-          onClick={onDash}
+          onClick={(e) => { if (e.detail === 0) onDash(); }}
           className="ps1-button w-16 h-11 rounded-lg text-[10px] font-black uppercase tracking-wider text-indigo-200 border-indigo-400"
         >
           Dash
@@ -190,7 +195,7 @@ export function TouchControls({
             e.preventDefault();
             onPrimary();
           }}
-          onClick={onPrimary}
+          onClick={(e) => { if (e.detail === 0) onPrimary(); }}
           className="ps1-button w-14 h-12 rounded-lg text-[10px] font-black uppercase tracking-wider text-sky-100 border-sky-400 px-1 leading-tight"
         >
           {weapon.primary.name}
@@ -203,7 +208,7 @@ export function TouchControls({
             e.preventDefault();
             onSecondary();
           }}
-          onClick={onSecondary}
+          onClick={(e) => { if (e.detail === 0) onSecondary(); }}
           className="ps1-button w-16 h-12 rounded-lg text-[10px] font-black uppercase tracking-wider text-amber-200 border-amber-400 flex flex-col items-center justify-center px-1 leading-tight"
         >
           <span>{weapon.secondary.name}</span>

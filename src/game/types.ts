@@ -45,7 +45,17 @@ export type WearableId =
   | 'frozen_heart'
   | 'banshees_veil'
   | 'jaksho'
-  | 'iceborn_gauntlet';
+  | 'iceborn_gauntlet'
+  | 'ritual_bone'
+  | 'limbo_lantern'
+  | 'forge_heart'
+  | 'traitors_mirror'
+  | 'abyssal_seal'
+  | 'ritual_ash'
+  | 'pilgrim_charm'
+  | 'slag_crown'
+  | 'rime_shroud'
+  | 'hellbound_idol';
 
 export type EnemyKind =
   // Legacy / Shared archetypes
@@ -174,6 +184,9 @@ export type UpgradeNodeId =
   | 'w_overclock'
   | 'w_siphon'
   | 'w_orbit'
+  | 'w_sanguine'
+  | 'w_ritual_haste'
+  | 'w_phantom_stride'
   // Character Evolution Tree (offered on boss clear shrines)
   | 'c_awakening'
   | 'c_phantom_dash'
@@ -182,7 +195,10 @@ export type UpgradeNodeId =
   | 'c_aegis'
   | 'c_rush'
   | 'c_alchemist'
-  | 'c_reaper';
+  | 'c_reaper'
+  | 'c_graveward'
+  | 'c_tempered'
+  | 'c_blood_script';
 
 export interface UpgradeNodeSpec {
   id: UpgradeNodeId;
@@ -213,6 +229,7 @@ export interface MapSpec {
   bossName: string;
   skyHex: number;
   fogDensity: number;
+  fogHex: number;
   groundTint: number;
   accentHex: number;
   enemyHpMult: number;

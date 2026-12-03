@@ -1,4 +1,5 @@
 import type { WeaponId, WearableId } from '../game/types';
+import { WEARABLES } from '../game/rules';
 
 interface WeaponIconProps {
   weaponId: WeaponId;
@@ -369,6 +370,13 @@ export function WearableIcon({ wearableId, className = 'w-6 h-6' }: WearableIcon
         <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
           <rect x="6" y="7" width="12" height="11" rx="2" fill="#0284c7" stroke="#7dd3fc" strokeWidth="1.6" />
           <path d="M8 7V4M12 7V4M16 7V4" stroke="#bae6fd" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path d="M12 3L19 8L17 17L12 21L7 17L5 8Z" fill={WEARABLES[wearableId].accentHex} stroke="#f8fafc" strokeWidth="1.5" />
+          <path d="M12 7V17M8 12H16" stroke="#1e293b" strokeWidth="1.5" />
         </svg>
       );
   }

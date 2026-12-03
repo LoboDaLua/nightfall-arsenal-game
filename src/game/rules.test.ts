@@ -37,7 +37,7 @@ test('clampDt caps large spikes at 0.05s and rejects negatives', () => {
   assert.equal(clampDt(Number.NaN), 0);
 });
 
-test('all 26 weapons (including SaunFRDV) and 8 wearables exist with distinct moves & damage types', () => {
+test('weapons and wearables exist with distinct moves & damage types', () => {
   const ids = Object.keys(WEAPONS);
   assert.equal(ids.length, 26);
   assert.ok(WEAPONS.saunfrdv);
@@ -55,12 +55,38 @@ test('all 26 weapons (including SaunFRDV) and 8 wearables exist with distinct mo
   assert.equal(WEAPONS.sword.damageType, 'physical');
 
   const wearableIds = Object.keys(WEARABLES);
-  assert.equal(wearableIds.length, 8);
   for (const wId of wearableIds) {
     const item = WEARABLES[wId as keyof typeof WEARABLES];
     assert.ok(item.armorPct <= PLAYER_RESIST_CAP);
     assert.ok(item.mrPct <= PLAYER_RESIST_CAP);
   }
+});
+
+test('new relics and tomes apply bonuses together without exceeding resistance caps', () => {
+  const base = computeRunStats({});
+  assert.equal(computeRunStats({}, 0, 'pilgrim_charm').maxHp, base.maxHp + 10);
+  assert.equal(computeRunStats({}, 0, 'ritual_ash').potionHealTotal, Math.round(base.potionHealTotal * 1.1));
+  assert.equal(computeRunStats({}, 0, 'rime_shroud').moveSpeed, base.moveSpeed * 1.08);
+  assert.equal(computeRunStats({}, 0, 'hellbound_idol').cooldownMult, 0.92);
+  const combined = computeRunStats({ w_ritual_haste: 2, w_phantom_stride: 2, c_tempered: 2, c_blood_script: 2 }, 0, 'hellbound_idol');
+  assert.equal(combined.cooldownMult, 0.92 * 0.9);
+  assert.equal(combined.moveSpeed, base.moveSpeed * 1.12);
+  assert.equal(combined.armorPct, 0.2);
+  assert.equal(combined.mrPct, 0.2);
+  assert.equal(combined.potionHealTotal, Math.round(base.potionHealTotal * 1.24));
+  assert.equal(combined.healAmp, 1);
+  assert.equal(computeRunStats({ c_tempered: 2 }, 0, 'jaksho', 0, 8).armorPct, PLAYER_RESIST_CAP);
+  assert.equal(computePlayerResistances('slag_crown').mrPct, 0.1);
+});
+
+test('realm relics and the graveward tome apply their advertised bonuses', () => {
+  const base = computeRunStats({});
+  assert.equal(computeRunStats({}, 0, 'ritual_bone').maxHp, base.maxHp + 15);
+  assert.equal(computeRunStats({ c_graveward: 2 }).maxHp, base.maxHp + 40);
+  assert.equal(computeRunStats({}, 0, 'limbo_lantern').moveSpeed, base.moveSpeed * 1.1);
+  assert.equal(computeRunStats({}, 0, 'traitors_mirror').cooldownMult, 0.9);
+  assert.equal(computeRunStats({}, 0, 'abyssal_seal').potionHealTotal, Math.round(base.potionHealTotal * 1.2));
+  assert.equal(computePlayerResistances('forge_heart').armorPct, 0.2);
 });
 
 test('all 5 campaign maps and boss progressions match the 5-map overhaul', () => {

@@ -31,6 +31,22 @@ function makeMat(
   return applyPS1VertexSnap(mat, snapRes);
 }
 
+function makeTatteredRobe(topRadius: number, bottomRadius: number, height: number): THREE.BufferGeometry {
+  const geometry = new THREE.CylinderGeometry(topRadius, bottomRadius, height, 7, 1, false);
+  const positions = geometry.getAttribute('position');
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i);
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    if (y < -height / 2 + 0.001 && Math.hypot(x, z) > bottomRadius * 0.9) {
+      const tooth = Math.round(((Math.atan2(z, x) + Math.PI) / (Math.PI * 2)) * 7);
+      positions.setY(i, y + (tooth % 2 === 0 ? 0.18 : 0));
+    }
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 export function createContactShadow(textures: ProceduralTextures, radius = 0.9): THREE.Mesh {
   const geo = new THREE.CircleGeometry(radius, 12);
   geo.rotateX(-Math.PI / 2);
@@ -458,11 +474,18 @@ export function createPlayerRig(
   const flashables = [cloakMat, secondaryMat, trimMat, bootMat];
 
   const legGeo = new THREE.BoxGeometry(0.24, 0.6, 0.26);
-  legGeo.translate(0, 0.3, 0);
+  legGeo.translate(0, -0.3, 0);
   const leftLeg = new THREE.Mesh(legGeo, bootMat);
-  leftLeg.position.set(-0.2, 0, 0);
+  leftLeg.position.set(-0.2, 0.6, 0);
   const rightLeg = new THREE.Mesh(legGeo, bootMat);
-  rightLeg.position.set(0.2, 0, 0);
+  rightLeg.position.set(0.2, 0.6, 0);
+
+  const bootToeGeo = new THREE.BoxGeometry(0.25, 0.18, 0.36);
+  for (const leg of [leftLeg, rightLeg]) {
+    const bootToe = new THREE.Mesh(bootToeGeo, bootMat);
+    bootToe.position.set(0, -0.51, 0.08);
+    leg.add(bootToe);
+  }
 
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 0.88, 7), cloakMat);
   torso.position.y = 0.42;
@@ -470,9 +493,21 @@ export function createPlayerRig(
 
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 0.26, 7), secondaryMat);
   belt.position.y = 0.08;
+  const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.105, 0), trimMat);
+  buckle.scale.set(1, 0.8, 0.45);
+  buckle.position.set(0, 0.1, 0.475);
 
-  const cloakGeo = new THREE.BoxGeometry(0.56, 0.72, 0.06);
-  cloakGeo.translate(0, -0.34, 0);
+  const cloakShape = new THREE.Shape();
+  cloakShape.moveTo(-0.28, 0);
+  cloakShape.lineTo(0.28, 0);
+  cloakShape.lineTo(0.31, -0.68);
+  cloakShape.lineTo(0.17, -0.56);
+  cloakShape.lineTo(0.06, -0.72);
+  cloakShape.lineTo(-0.05, -0.57);
+  cloakShape.lineTo(-0.19, -0.69);
+  cloakShape.lineTo(-0.31, -0.6);
+  cloakShape.closePath();
+  const cloakGeo = new THREE.ExtrudeGeometry(cloakShape, { depth: 0.05, bevelEnabled: false });
   const cloakTail = new THREE.Mesh(cloakGeo, secondaryMat);
   cloakTail.position.set(0, 0.64, -0.28);
   cloakTail.rotation.x = 0.16;
@@ -634,7 +669,7 @@ export function createPlayerRig(
   carriedCorpse.add(corpseBody, corpseHead);
   carriedCorpse.visible = false;
 
-  upperBody.add(torso, belt, cloakTail, pLeft, pRight, headGroup, leftArm, rightArm, carriedCorpse, wearableGroup);
+  upperBody.add(torso, belt, buckle, cloakTail, pLeft, pRight, headGroup, leftArm, rightArm, carriedCorpse, wearableGroup);
   bodyGroup.add(leftLeg, rightLeg, upperBody, blockShield, parryRing, bansheeBubble);
   root.add(boostAura, wearableAura, orbitalGroup, createContactShadow(textures, 0.85));
 
@@ -809,6 +844,8 @@ export interface EnemyRig {
   specialPart?: THREE.Group;
   setHitFlash: (active: boolean, colorHex?: number) => void;
   setPoisonTint: (active: boolean) => void;
+  updateAnimation?: (dt: number, moving: boolean) => void;
+  dispose?: () => void;
   setCamouflageVisible?: (disguised: boolean) => void;
 }
 
@@ -824,6 +861,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
   let wingGroup: THREE.Group | undefined;
   let camouflageMesh: THREE.Group | undefined;
   let specialPart: THREE.Group | undefined;
+  let updateAnimation: EnemyRig['updateAnimation'];
 
   if (kind === 'zombie_sword' || kind === 'zombie_club' || kind === 'zombie_bomber' || kind === 'boss_zombie') {
     const isBoss = kind === 'boss_zombie';
@@ -847,17 +885,37 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     });
     flashables.push(skinMat, ragMat);
 
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.56, 0.28), ragMat);
-    legs.position.y = 0.28;
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.74, 0.36), ragMat);
+    const legGeometry = new THREE.CylinderGeometry(0.12, 0.09, 0.56, 5);
+    legGeometry.translate(0, -0.28, 0);
+    const leftLeg = new THREE.Mesh(legGeometry, ragMat);
+    const rightLeg = new THREE.Mesh(legGeometry, ragMat);
+    leftLeg.position.set(-0.15, 0.56, 0);
+    rightLeg.position.set(0.15, 0.56, 0);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.74, 5), ragMat);
     torso.position.y = 0.9;
     torso.rotation.x = 0.14;
     torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.34), skinMat);
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.25, 0), skinMat);
     head.position.set(0, 1.44, 0.08);
     head.rotation.z = 0.12;
-    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.05), eyeMat);
-    eyes.position.set(0, 1.46, 0.25);
+    const woundMat = makeMat({ color: 0x321016, roughness: 0.9 });
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.045, 0.035), woundMat);
+    mouth.position.set(0, 1.34, 0.284);
+    const eyes = new THREE.Group();
+    for (const x of [-0.085, 0.085]) {
+      const eye = new THREE.Mesh(new THREE.OctahedronGeometry(0.044, 0), eyeMat);
+      eye.position.set(x, 1.48, 0.29);
+      eyes.add(eye);
+    }
+    const exposedBoneMat = makeMat({ color: 0xafa08b, roughness: 0.95 });
+    const wound = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.26, 0.04), woundMat);
+    wound.position.set(-0.06, 0.92, 0.315);
+    wound.rotation.z = 0.2;
+    for (let i = 0; i < 3; i++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.025, 0.025), exposedBoneMat);
+      rib.position.set(-0.06, 0.84 + i * 0.07, 0.342);
+      bodyGroup.add(rib);
+    }
 
     const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.54, 0.18), skinMat);
     leftArm.position.set(-0.4, 1.05, 0.18);
@@ -892,7 +950,14 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       weaponArm.add(wMesh);
     }
 
-    bodyGroup.add(legs, torso, head, eyes, leftArm, weaponArm);
+    bodyGroup.add(leftLeg, rightLeg, torso, head, eyes, mouth, wound, leftArm, weaponArm);
+    let gait = 0;
+    updateAnimation = (dt, moving) => {
+      if (moving) gait += dt * 7;
+      const stride = moving ? Math.sin(gait) * 0.5 : 0;
+      leftLeg.rotation.x = THREE.MathUtils.damp(leftLeg.rotation.x, stride, 12, dt);
+      rightLeg.rotation.x = THREE.MathUtils.damp(rightLeg.rotation.x, -stride, 12, dt);
+    };
     root.add(createContactShadow(textures, 0.85 * scale));
   } else if (kind === 'cultist' || kind === 'plague_archon') {
     const isArchon = kind === 'plague_archon';
@@ -903,7 +968,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       emissiveIntensity: 1.4,
     });
     flashables.push(robeMat);
-    const robe = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.45, 7), robeMat);
+    const robe = new THREE.Mesh(makeTatteredRobe(0.18, 0.48, 1.45), robeMat);
     robe.position.y = isArchon ? 1.05 : 0.82;
     const cowl = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.5, 6), robeMat);
     cowl.position.y = isArchon ? 1.85 : 1.62;
@@ -940,9 +1005,14 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     legR.position.x = 0.14;
     const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.64, 5), boneMat);
     spine.position.y = 0.92;
-    const ribs = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.46, 0.26), boneMat);
-    ribs.position.y = 1.02;
-    ribs.castShadow = true;
+    const ribs = new THREE.Group();
+    for (let i = 0; i < 3; i++) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.22 - i * 0.015, 0.035, 4, 8, Math.PI * 1.45), boneMat);
+      rib.rotation.x = Math.PI / 2;
+      rib.rotation.z = -Math.PI * 0.22;
+      rib.position.y = 0.84 + i * 0.16;
+      ribs.add(rib);
+    }
 
     if (isBoss3) {
       // Three menacing skulls side by side with green fire crowns!
@@ -1098,16 +1168,32 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     fangs.position.set(0, 0.35, 0.36);
     weaponArm.add(fangs);
 
-    const legGeo = new THREE.BoxGeometry(0.58, 0.09, 0.1);
+    const legGeo = new THREE.CylinderGeometry(0.045, 0.065, 0.55, 4);
+    legGeo.translate(0, -0.275, 0);
+    const legs: THREE.Group[] = [];
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 3; i++) {
-        const leg = new THREE.Mesh(legGeo, chitinMat);
-        leg.position.set(side * 0.48, 0.32, 0.24 - i * 0.26);
-        leg.rotation.z = side * -0.45;
-        leg.rotation.y = side * (0.28 - i * 0.28);
-        bodyGroup.add(leg);
+      for (let i = 0; i < 4; i++) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.25, 0.43, 0.28 - i * 0.2);
+        pivot.rotation.z = side * Math.PI / 2.8;
+        pivot.rotation.y = side * (0.4 - i * 0.25);
+        const upper = new THREE.Mesh(legGeo, chitinMat);
+        const lower = new THREE.Mesh(legGeo, chitinMat);
+        lower.position.y = -0.5;
+        lower.rotation.z = side * -1;
+        pivot.add(upper, lower);
+        bodyGroup.add(pivot);
+        legs.push(pivot);
       }
     }
+    let gait = 0;
+    updateAnimation = (dt, moving) => {
+      if (moving) gait += dt * 9;
+      legs.forEach((leg, index) => {
+        const target = moving ? Math.sin(gait + (index % 2) * Math.PI + Math.floor(index / 4) * Math.PI) * 0.25 : 0;
+        leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, target, 12, dt);
+      });
+    };
     bodyGroup.add(thorax, abdomen, venomSac, eyeCluster, weaponArm);
     root.add(createContactShadow(textures, 1.0));
   } else if (kind === 'wraith' || kind === 'void_reaper') {
@@ -1125,7 +1211,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     });
     flashables.push(shroudMat, skullMat);
 
-    const robe = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.45, 7), shroudMat);
+    const robe = new THREE.Mesh(makeTatteredRobe(0.18, 0.48, 1.45), shroudMat);
     robe.position.y = 0.92;
     const cowl = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.48, 6), shroudMat);
     cowl.position.y = 1.72;
@@ -1732,15 +1818,38 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
 
     const legH = isGator ? 0.2 : isDeer ? 0.66 : isBoar ? 0.36 : 0.46;
     const legW = isDeer ? 0.1 : isBoar || isFrostBeast ? 0.17 : 0.14;
+    const legs: THREE.Mesh[] = [];
+    const legGeometry = new THREE.CylinderGeometry(legW * 0.6, legW * 0.42, legH, 5);
+    legGeometry.translate(0, -legH / 2, 0);
     for (const [lx, lz] of [
       [-0.22, 0.36],
       [0.22, 0.36],
       [-0.22, -0.36],
       [0.22, -0.36],
     ]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(legW, legH, legW), furMat);
-      leg.position.set(lx, legH * 0.5, lz);
+      const leg = new THREE.Mesh(legGeometry, furMat);
+      leg.position.set(lx, legH, lz);
       bodyGroup.add(leg);
+      legs.push(leg);
+    }
+    let gait = 0;
+    updateAnimation = (dt, moving) => {
+      if (moving) gait += dt * 8;
+      legs.forEach((leg, index) => {
+        const diagonal = index === 0 || index === 3 ? 1 : -1;
+        const target = moving ? Math.sin(gait) * 0.45 * diagonal : 0;
+        leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, target, 12, dt);
+      });
+    };
+
+    if (!isDeer && !isBoar && !isCapy && !isGator) {
+      const toothMat = makeMat({ color: 0xc3b7a3, roughness: 0.8 });
+      for (const side of [-1, 1]) {
+        const fang = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.14, 4), toothMat);
+        fang.rotation.z = Math.PI;
+        fang.position.set(side * 0.11, head.position.y - 0.15, head.position.z + 0.2);
+        bodyGroup.add(fang);
+      }
     }
 
     if (isDeer) {
@@ -2362,6 +2471,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
         }
       }
     },
+    updateAnimation,
     setCamouflageVisible: (disguised: boolean) => {
       if (camouflageMesh) camouflageMesh.visible = disguised;
       bodyGroup.visible = !disguised;
@@ -2531,10 +2641,12 @@ export function createPedestalMesh(reward: PedestalRewardItem): {
     pauldronR.position.x = 0.34;
     displayGroup.add(plate, pauldronL, pauldronR);
   } else {
+    const bookGroup = new THREE.Group();
     const tome = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.16), glowMat);
     const spine = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.64, 0.19), stoneMat);
     spine.position.x = -0.22;
-    displayGroup.add(tome, spine);
+    bookGroup.add(tome, spine);
+    displayGroup.add(bookGroup);
   }
 
   root.add(base, pillar, topCap, ring, displayGroup);
@@ -2935,8 +3047,9 @@ export function createMapArena(
       const x = pos.getX(i);
       const z = pos.getZ(i);
       const r = Math.hypot(x, z);
-      if (r > 23.5) {
-        const hill = Math.sin(x * 0.18) * Math.cos(z * 0.18) * 1.15 + (r - 23.5) * 0.09;
+      // Keep the entire playable area flat, including triangles that straddle its edge.
+      if (r > 32) {
+        const hill = Math.sin(x * 0.18) * Math.cos(z * 0.18) * 1.15 + (r - 32) * 0.09;
         pos.setY(i, hill);
       }
     }
@@ -3259,7 +3372,7 @@ export function createMapArena(
     grateRight.position.set(7.2, 0, 1.2);
     const grateCross = createHellGrateStrip(2.4, 34, textures, ironMat, 0xffedd5, 0xea580c, dynamicFlames, true);
     grateCross.rotation.y = Math.PI / 2;
-    grateCross.position.set(0, 0.004, -7.2);
+    grateCross.position.set(0, 0.04, -7.2);
     group.add(grateMain, grateRight, grateCross);
 
     // Flowing Crimson Blood River
@@ -3515,7 +3628,7 @@ export function createMapArena(
     const grateA = createHellGrateStrip(2.8, 36, textures, ironMat, 0xfef08a, 0xe11d48, dynamicFlames, true);
     const grateB = createHellGrateStrip(2.8, 36, textures, ironMat, 0xfef08a, 0xe11d48, dynamicFlames, true);
     grateB.rotation.y = Math.PI / 2;
-    grateB.position.y = 0.004;
+    grateB.position.y = 0.04;
     group.add(grateA, grateB);
 
     const ringMat = new THREE.MeshBasicMaterial({

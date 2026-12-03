@@ -195,6 +195,169 @@ export function resolveCircleWallCollisions(
   return { x, z };
 }
 
+export interface WallHit {
+  t: number;
+  wall: ArenaWallRect;
+}
+
+function segmentBoxHit(start: Vec2, end: Vec2, minX: number, maxX: number, minZ: number, maxZ: number): number | null {
+  let enter = 0;
+  let exit = 1;
+  for (const [origin, delta, min, max] of [
+    [start.x, end.x - start.x, minX, maxX],
+    [start.z, end.z - start.z, minZ, maxZ],
+  ]) {
+    if (Math.abs(delta) < 1e-10) {
+      if (origin < min || origin > max) return null;
+    } else {
+      const a = (min - origin) / delta;
+      const b = (max - origin) / delta;
+      enter = Math.max(enter, Math.min(a, b));
+      exit = Math.min(exit, Math.max(a, b));
+      if (enter > exit) return null;
+    }
+  }
+  return exit > 1e-8 && enter <= 1 ? enter : null;
+}
+
+function segmentCircleHit(start: Vec2, end: Vec2, x: number, z: number, radius: number): number | null {
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  const ox = start.x - x;
+  const oz = start.z - z;
+  const a = dx * dx + dz * dz;
+  if (a < 1e-12) return ox * ox + oz * oz < radius * radius ? 0 : null;
+  const b = 2 * (ox * dx + oz * dz);
+  const c = ox * ox + oz * oz - radius * radius;
+  const discriminant = b * b - 4 * a * c;
+  if (discriminant < 0) return null;
+  const root = Math.sqrt(discriminant);
+  const enter = (-b - root) / (2 * a);
+  const exit = (-b + root) / (2 * a);
+  return exit > 1e-8 && enter <= 1 ? Math.max(0, enter) : null;
+}
+
+/** Earliest swept-circle contact with a closed wall, including rounded corners. */
+export function firstWallHit(
+  start: Vec2, end: Vec2, radius: number, walls: readonly ArenaWallRect[], unlockedGatesUpTo: number,
+): WallHit | null {
+  let best: WallHit | null = null;
+  for (const wall of walls) {
+    if (wall.gateWave !== undefined && wall.gateWave <= unlockedGatesUpTo) continue;
+    const hits = [
+      segmentBoxHit(start, end, wall.minX - radius, wall.maxX + radius, wall.minZ, wall.maxZ),
+      segmentBoxHit(start, end, wall.minX, wall.maxX, wall.minZ - radius, wall.maxZ + radius),
+    ];
+    if (radius > 0) {
+      for (const x of [wall.minX, wall.maxX]) {
+        for (const z of [wall.minZ, wall.maxZ]) {
+          hits.push(segmentCircleHit(start, end, x, z, radius));
+        }
+      }
+    }
+    for (const t of hits) {
+      if (t !== null && (!best || t < best.t)) best = { t, wall };
+    }
+  }
+  return best;
+}
+
+/** Whether a target is visible from its closest point on a projectile's traveled segment. */
+export function limboProjectileCanReach(start: Vec2, end: Vec2, target: Vec2, unlockedGatesUpTo: number): boolean {
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  const lengthSq = dx * dx + dz * dz;
+  const t = lengthSq > 0
+    ? Math.max(0, Math.min(1, ((target.x - start.x) * dx + (target.z - start.z) * dz) / lengthSq))
+    : 0;
+  const closest = { x: start.x + t * dx, z: start.z + t * dz };
+  return !firstWallHit(closest, target, 0, LIMBO_WALLS, unlockedGatesUpTo);
+}
+
+interface LimboGraph {
+  corners: Vec2[];
+  edges: { index: number; distance: number }[][];
+}
+
+const limboGraphs = new Map<string, LimboGraph>();
+
+function getLimboGraph(radius: number, unlockedGatesUpTo: number): LimboGraph {
+  const key = `${radius}:${unlockedGatesUpTo}`;
+  const cached = limboGraphs.get(key);
+  if (cached) return cached;
+  const clearance = Math.max(0, radius - 0.01);
+  const clear = (a: Vec2, b: Vec2) => !firstWallHit(a, b, clearance, LIMBO_WALLS, unlockedGatesUpTo);
+  const corners: Vec2[] = [];
+  const padding = radius + 0.2;
+  for (const wall of LIMBO_WALLS) {
+    if (wall.gateWave !== undefined && wall.gateWave <= unlockedGatesUpTo) continue;
+    for (const x of [wall.minX - padding, wall.maxX + padding]) {
+      for (const z of [wall.minZ - padding, wall.maxZ + padding]) {
+        const corner = { x, z };
+        if (clear(corner, corner)) corners.push(corner);
+      }
+    }
+  }
+  const edges: LimboGraph['edges'] = corners.map(() => []);
+  for (let i = 0; i < corners.length; i++) {
+    for (let j = i + 1; j < corners.length; j++) {
+      if (!clear(corners[i], corners[j])) continue;
+      const distance = Math.hypot(corners[i].x - corners[j].x, corners[i].z - corners[j].z);
+      edges[i].push({ index: j, distance });
+      edges[j].push({ index: i, distance });
+    }
+  }
+  const graph = { corners, edges };
+  limboGraphs.set(key, graph);
+  return graph;
+}
+
+/** Returns the next visible waypoint around the current Limbo walls, or null if no route exists. */
+export function findLimboWaypoint(start: Vec2, target: Vec2, radius: number, unlockedGatesUpTo: number): Vec2 | null {
+  const clearance = Math.max(0, radius - 0.01);
+  const clear = (a: Vec2, b: Vec2) => !firstWallHit(a, b, clearance, LIMBO_WALLS, unlockedGatesUpTo);
+  if (clear(start, target)) return target;
+
+  const graph = getLimboGraph(radius, unlockedGatesUpTo);
+  const points = [start, target, ...graph.corners];
+  const targetVisible = graph.corners.map((corner) => clear(corner, target));
+
+  const distances = points.map(() => Infinity);
+  const previous = points.map(() => -1);
+  const visited = points.map(() => false);
+  distances[0] = 0;
+  for (let step = 0; step < points.length; step++) {
+    let current = -1;
+    for (let i = 0; i < points.length; i++) {
+      if (!visited[i] && (current < 0 || distances[i] < distances[current])) current = i;
+    }
+    if (current < 0 || !Number.isFinite(distances[current])) break;
+    if (current === 1) {
+      let next = 1;
+      while (previous[next] > 0) next = previous[next];
+      return points[next];
+    }
+    visited[current] = true;
+    const candidates = current === 0
+      ? graph.corners.flatMap((corner, index) => clear(start, corner)
+        ? [{ index: index + 2, distance: Math.hypot(corner.x - start.x, corner.z - start.z) }] : [])
+      : graph.edges[current - 2].map((edge) => ({ index: edge.index + 2, distance: edge.distance }));
+    if (current >= 2 && targetVisible[current - 2]) {
+      candidates.push({ index: 1, distance: Math.hypot(points[current].x - target.x, points[current].z - target.z) });
+    }
+    for (const candidate of candidates) {
+      const i = candidate.index;
+      if (visited[i]) continue;
+      const distance = distances[current] + candidate.distance;
+      if (distance < distances[i]) {
+        distances[i] = distance;
+        previous[i] = current;
+      }
+    }
+  }
+  return null;
+}
+
 export function getMapWavePool(mapId: MapId, wave: number): EnemyKind[] {
   const safeWave = Math.max(1, Math.min(5, Math.floor(wave)));
 

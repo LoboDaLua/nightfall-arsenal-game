@@ -12,6 +12,9 @@ import {
   TREACHERY_PILLAR_POSITIONS,
   TREACHERY_SEAL_PYLONS,
   VIOLENCE_FORGE_STEPS,
+  findLimboWaypoint,
+  firstWallHit,
+  limboProjectileCanReach,
   getMapWavePool,
   getSatanPartForHp,
   isOnBlackIce,
@@ -27,6 +30,42 @@ test('Map 1 ritual steps, Latin verses, and star geometry cover all 5 waves', ()
   assert.equal(MAP1_RITUAL_STEPS[3].id, 'latin_incantation');
   assert.equal(MAP1_RITUAL_STEPS[4].id, 'drag_bodies');
   assert.equal(MAP1_RITUAL_STEPS[5].id, 'burn_bodies');
+});
+
+test('Limbo projectile sweeps hit walls and closed gates without tunneling', () => {
+  const start = { x: 0, z: 2 };
+  const end = { x: 0, z: 9 };
+  const hit = firstWallHit(start, end, 0.2, LIMBO_WALLS, 0);
+  assert.equal(hit?.wall.id, 'gate_west');
+  assert.ok(hit.t > 0 && hit.t < 1);
+  assert.equal(firstWallHit(start, end, 0.2, LIMBO_WALLS, 1), null);
+  assert.equal(firstWallHit(end, start, 0.2, LIMBO_WALLS, 0)?.wall.id, 'gate_west');
+  assert.equal(firstWallHit({ x: 6, z: 2 }, { x: 6, z: 9 }, 0.2, LIMBO_WALLS, 1)?.wall.id, 'se_wing');
+});
+
+test('Limbo projectile proximity cannot damage a target across a closed gate', () => {
+  const start = { x: 0, z: 2 };
+  const impact = { x: 0, z: 4.3 };
+  assert.equal(limboProjectileCanReach(start, impact, { x: 0, z: 6.1 }, 0), false);
+  assert.equal(limboProjectileCanReach(start, impact, { x: 0, z: 3.8 }, 0), true);
+  assert.equal(limboProjectileCanReach(start, impact, { x: 0, z: 6.1 }, 1), true);
+  assert.equal(limboProjectileCanReach(impact, impact, { x: 0, z: 6.1 }, 0), false);
+});
+
+test('Limbo enemies route around closed walls and use opened gates directly', () => {
+  const start = { x: 0, z: 1 };
+  const target = { x: 0, z: 9 };
+  const radius = 0.65;
+  assert.notDeepEqual(findLimboWaypoint(start, target, radius, 0), target);
+  let position = start;
+  for (let i = 0; i < 10 && Math.hypot(position.x - target.x, position.z - target.z) > 0.001; i++) {
+    const waypoint = findLimboWaypoint(position, target, radius, 0);
+    assert.ok(waypoint, `no path from ${JSON.stringify(position)}`);
+    assert.equal(firstWallHit(position, waypoint, radius - 0.01, LIMBO_WALLS, 0), null);
+    position = waypoint;
+  }
+  assert.deepEqual(position, target);
+  assert.deepEqual(findLimboWaypoint(start, target, radius, 1), target);
 });
 
 test('Map 2 Limbo wall collision blocks closed gates and opens them as waves clear', () => {
