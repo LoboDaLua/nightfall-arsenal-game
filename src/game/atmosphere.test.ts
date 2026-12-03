@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Atmosphere } from './atmosphere';
+import { Atmosphere, weatherForWave } from './atmosphere';
 
 test('realm effects update without accumulating objects and release their resources', () => {
   const scene = new THREE.Scene();
@@ -23,7 +23,7 @@ test('realm effects update without accumulating objects and release their resour
   const snowHeight = positions.getY(3);
   atmosphere.update(11);
   assert.ok(positions.getY(3) < snowHeight);
-  assert.equal(atmosphere.group.children.length, mist.length + 2);
+  assert.equal(atmosphere.group.children.length, mist.length + 3);
   assert.equal(shafts.material.depthWrite, false);
   assert.equal(mist[0].material.depthWrite, false);
   let geometryDisposed = false;
@@ -34,4 +34,63 @@ test('realm effects update without accumulating objects and release their resour
   assert.equal(atmosphere.group.parent, null);
   assert.ok(geometryDisposed);
   assert.ok(textureDisposed);
+});
+
+test('first realm weather escalates through fog, rain and blood rain and resets on map changes', () => {
+  const stages = [1, 2, 3, 4, 5].map((wave) => weatherForWave(1, wave, 0.026));
+  assert.ok(stages[0].fogDensity < 0.026);
+  assert.ok(stages[1].fogDensity > stages[0].fogDensity);
+  assert.deepEqual(stages.map((stage) => stage.rainCount), [0, 0, 550, 1800, 1800]);
+  assert.notEqual(stages[4].rainColor, stages[3].rainColor);
+  const atmosphere = new Atmosphere();
+  const rain = atmosphere.group.children.find((child) => child instanceof THREE.LineSegments);
+  assert.ok(rain instanceof THREE.LineSegments);
+  atmosphere.setWave(5, 0.026);
+  assert.equal(rain.geometry.drawRange.count, 3600);
+  assert.equal(rain.material.color.getHex(), stages[4].rainColor);
+  atmosphere.update(1);
+  const previous = rain.geometry.getAttribute('position').getY(0);
+  atmosphere.update(1.01);
+  assert.ok(rain.geometry.getAttribute('position').getY(0) < previous);
+  atmosphere.setMap(2);
+  assert.equal(atmosphere.setWave(1, 0.029), 0.029);
+  assert.equal(rain.geometry.drawRange.count, 0);
+  atmosphere.setMap(1);
+  atmosphere.setWave(1, 0.026);
+  assert.equal(rain.geometry.drawRange.count, 0);
+  atmosphere.dispose();
+});
+
+test('rain fills the camera area without a repeating grid and follows large camera moves', () => {
+  const atmosphere = new Atmosphere();
+  atmosphere.setWave(4, 0.026);
+  const rain = atmosphere.group.children.find((child) => child instanceof THREE.LineSegments);
+  assert.ok(rain instanceof THREE.LineSegments);
+  atmosphere.update(20);
+  const positions = rain.geometry.getAttribute('position');
+  const firstHeights = Array.from({ length: 1800 }, (_, i) => positions.getY(i * 2));
+  const columns = new Set<string>();
+  const lengths = new Set<number>();
+  for (let i = 0; i < 1800; i++) {
+    columns.add(`${Math.floor((positions.getX(i * 2) + 32) / 8)},${Math.floor((positions.getZ(i * 2) + 32) / 8)}`);
+    lengths.add(Math.round((positions.getY(i * 2 + 1) - positions.getY(i * 2)) * 100));
+  }
+  assert.equal(columns.size, 64);
+  assert.ok(lengths.size > 20);
+  atmosphere.update(20 + 12 / 22);
+  let changed = 0;
+  for (let i = 0; i < 1800; i++) {
+    if (Math.abs(positions.getY(i * 2) - firstHeights[i]) > 0.01) changed++;
+  }
+  assert.ok(changed > 1700);
+  atmosphere.update(21, 100, -90);
+  const quadrants = new Set<string>();
+  for (let i = 0; i < 1800; i++) {
+    const x = positions.getX(i * 2) - 100;
+    const z = positions.getZ(i * 2) + 90;
+    assert.ok(x >= -32 && x <= 32 && z >= -32 && z <= 32);
+    quadrants.add(`${x >= 0},${z >= 0}`);
+  }
+  assert.equal(quadrants.size, 4);
+  atmosphere.dispose();
 });

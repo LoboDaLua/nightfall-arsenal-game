@@ -263,6 +263,7 @@ interface Particle {
   maxLife: number;
   size: number;
   color: THREE.Color;
+  decalColor: number | null;
 }
 
 interface ActivePedestal {
@@ -344,7 +345,7 @@ interface DamagePopupSlot {
   maxLife: number;
 }
 
-const PARTICLE_POOL_SIZE = 160;
+const PARTICLE_POOL_SIZE = 320;
 const PROJECTILE_POOL_SIZE = 84;
 const LIFEBAR_POOL_SIZE = 22;
 const POPUP_POOL_SIZE = 32;
@@ -358,6 +359,8 @@ const _projVec = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
 const _scaleVec = new THREE.Vector3();
+const _velocity = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
 const _color = new THREE.Color();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _mouseNdc = new THREE.Vector2();
@@ -391,6 +394,10 @@ export class GameEngine {
   private particles: Particle[] = [];
   private particleCursor = 0;
   private particleInstanced: THREE.InstancedMesh;
+  private particleTrails: THREE.InstancedMesh;
+  private readonly impactLights: { light: THREE.PointLight; life: number }[] = [];
+  private impactLightCursor = 0;
+  private readonly bloodRaycaster = new THREE.Raycaster();
 
   private projectiles: Projectile[] = [];
   private enemies: ActiveEnemy[] = [];
@@ -402,6 +409,7 @@ export class GameEngine {
   private chests: ActiveChest[] = [];
   private shrines: ActiveShrine[] = [];
   private bloodDecals: THREE.Mesh[] = [];
+  private bloodDecalSerial = 0;
   private nextWaveRune: { x: number; z: number; mesh: THREE.Group } | null = null;
   private objectiveNodes: WorldObjectiveNode[] = [];
   private guardianLantern: GuardianLanternState = { active: false, x: 0, z: 0, life: 0, mesh: null };
@@ -656,6 +664,7 @@ export class GameEngine {
     this.textures = createProceduralTextures(maxAniso);
     this.arena = createMapArena(1, this.textures, this.isSoftwareGl);
     this.scene.add(this.arena.group);
+    this.arena.group.updateMatrixWorld(true);
     this.atmosphere = new Atmosphere();
     this.scene.add(this.atmosphere.group);
     this.applyMapAtmosphere(1);
@@ -667,6 +676,7 @@ export class GameEngine {
 
     this.playerRig = createPlayerRig(this.textures, this.customization);
     this.scene.add(this.playerRig.root);
+    this.enableCharacterShadows(this.playerRig.bodyGroup);
 
     const aimGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 1.0, 0.6),
@@ -682,19 +692,29 @@ export class GameEngine {
     const partGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
     const partMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.particleInstanced = new THREE.InstancedMesh(partGeo, partMat, PARTICLE_POOL_SIZE);
+    this.particleTrails = new THREE.InstancedMesh(partGeo, partMat, PARTICLE_POOL_SIZE);
     this.particleInstanced.frustumCulled = false;
+    this.particleTrails.frustumCulled = false;
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       this.particles.push({
         active: false, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0,
-        life: 0, maxLife: 0.4, size: 1, color: new THREE.Color(0xffffff),
+        life: 0, maxLife: 0.4, size: 1, color: new THREE.Color(0xffffff), decalColor: null,
       });
       _mat4.makeTranslation(0, -50, 0);
       this.particleInstanced.setMatrixAt(i, _mat4);
+      this.particleTrails.setMatrixAt(i, _mat4);
       this.particleInstanced.setColorAt(i, _color.setHex(0xffffff));
+      this.particleTrails.setColorAt(i, _color.setHex(0xffffff));
     }
     this.particleInstanced.instanceMatrix.needsUpdate = true;
     if (this.particleInstanced.instanceColor) this.particleInstanced.instanceColor.needsUpdate = true;
     this.scene.add(this.particleInstanced);
+    this.scene.add(this.particleTrails);
+    for (let i = 0; i < 4; i++) {
+      const light = new THREE.PointLight(0xffffff, 0, 5, 2);
+      this.scene.add(light);
+      this.impactLights.push({ light, life: 0 });
+    }
 
     const projGeo = new THREE.OctahedronGeometry(0.22, 0);
     for (let i = 0; i < PROJECTILE_POOL_SIZE; i++) {
@@ -940,6 +960,19 @@ export class GameEngine {
     this.scene.background = new THREE.Color(spec.skyHex);
     this.scene.fog = new THREE.FogExp2(spec.fogHex, spec.fogDensity);
     this.atmosphere.setMap(mapId);
+    this.scene.fog.density = this.atmosphere.setWave(1, spec.fogDensity);
+  }
+
+  private enableCharacterShadows(root: THREE.Object3D): void {
+    if (this.isSoftwareGl) return;
+    let count = 0;
+    root.traverse((object) => {
+      if (count < 4 && object instanceof THREE.Mesh &&
+          !Array.isArray(object.material) && !object.material.transparent) {
+        object.castShadow = true;
+        count++;
+      }
+    });
   }
 
   private loadMap(mapId: MapId): void {
@@ -947,6 +980,7 @@ export class GameEngine {
     this.scene.remove(this.arena.group);
     this.arena = createMapArena(mapId, this.textures, this.isSoftwareGl);
     this.scene.add(this.arena.group);
+    this.arena.group.updateMatrixWorld(true);
     this.applyMapAtmosphere(mapId);
     this.setPortalVisualActive(false);
 
@@ -2576,6 +2610,19 @@ export class GameEngine {
       (decal.material as THREE.Material).dispose();
     }
     this.bloodDecals.length = 0;
+    this.bloodDecalSerial = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      this.particles[i].active = false;
+      _mat4.makeTranslation(0, -50, 0);
+      this.particleInstanced.setMatrixAt(i, _mat4);
+      this.particleTrails.setMatrixAt(i, _mat4);
+    }
+    this.particleInstanced.instanceMatrix.needsUpdate = true;
+    this.particleTrails.instanceMatrix.needsUpdate = true;
+    for (const effect of this.impactLights) {
+      effect.life = 0;
+      effect.light.intensity = 0;
+    }
 
     this.clearRewardProps();
     this.clearObjectiveNodes();
@@ -2694,7 +2741,14 @@ export class GameEngine {
   private update(dt: number): void {
     this.updateGamepad();
     const t = this.clock.elapsedTime;
-    this.atmosphere.update(t);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = this.atmosphere.setWave(this.wave, MAPS[this.mapId].fogDensity);
+    }
+    this.atmosphere.update(t, (this.camPos.x + this.camLook.x) * 0.5, (this.camPos.z + this.camLook.z) * 0.5);
+    for (const effect of this.impactLights) {
+      effect.life = Math.max(0, effect.life - dt);
+      effect.light.intensity = effect.life * 35;
+    }
     for (let i = 0; i < this.arena.brazierLights.length; i++) {
       const flicker = 5.4 + Math.sin(t * 7.5 + i * 2.1) * 1.1 + Math.sin(t * 17.3 + i) * 0.45;
       this.arena.brazierLights[i].intensity = flicker;
@@ -3823,7 +3877,8 @@ export class GameEngine {
     originZ: number,
     applyVenom: boolean,
     bypassArmor: boolean,
-    damageType: DamageType = 'physical'
+    damageType: DamageType = 'physical',
+    impactDirection?: { x: number; z: number }
   ): void {
     if (enemy.disguised) {
       enemy.disguised = false;
@@ -3948,17 +4003,22 @@ export class GameEngine {
     soundEngine.playHit(result.isWeakPoint, result.isArmored);
 
     const blood = this.getEnemyBloodColors(enemy.kind);
+    const bloodOriginX = impactDirection ? enemy.x - impactDirection.x : originX;
+    const bloodOriginZ = impactDirection ? enemy.z - impactDirection.z : originZ;
     if (result.isWeakPoint) {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
       this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.28);
       this.spawnParticles(enemy.x, 1.1, enemy.z, 10, 0xff8c00, 8);
-      this.spawnBloodSplash(enemy.x, enemy.z, originX, originZ, 12, blood.burstColor, blood.decalColor);
+      this.spawnBloodSplash(enemy.x, enemy.z, bloodOriginX, bloodOriginZ, 12, blood.burstColor, blood.decalColor);
     } else if (result.isArmored) {
       this.spawnParticles(enemy.x, 1.0, enemy.z, 8, 0x94a3b8, 5.5);
+      if (blood.decalColor !== null) {
+        this.spawnBloodSplash(enemy.x, enemy.z, bloodOriginX, bloodOriginZ, 9, blood.burstColor, blood.decalColor);
+      }
     } else {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.024);
       this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.14);
-      this.spawnBloodSplash(enemy.x, enemy.z, originX, originZ, 9, blood.burstColor, blood.decalColor);
+      this.spawnBloodSplash(enemy.x, enemy.z, bloodOriginX, bloodOriginZ, 9, blood.burstColor, blood.decalColor);
     }
 
     if (enemy.hp <= 0 && enemy.state !== 'ko') {
@@ -4363,6 +4423,7 @@ export class GameEngine {
     }
     const mapSpec = MAPS[this.mapId];
     const rig = createEnemyRig(kind, this.textures);
+    this.enableCharacterShadows(rig.bodyGroup);
     rig.root.position.set(x, 0, z);
     this.scene.add(rig.root);
 
@@ -6124,7 +6185,8 @@ export class GameEngine {
               prevZ,
               p.kind === 'fang' || p.kind === 'flame' || p.kind === 'blight_wave',
               p.kind === 'sniper' || p.kind === 'rail' || p.kind === 'slug',
-              p.damageType
+              p.damageType,
+              { x: p.vx, z: p.vz }
             );
 
             if (p.kind === 'arcane_bolt') {
@@ -6361,14 +6423,16 @@ export class GameEngine {
     decalColor: number | null
   ): void {
     const dir = normalize2D(x - originX, z - originZ);
-    for (let i = 0; i < count; i++) {
+    const direction = dir.x === 0 && dir.z === 0 ? { x: 0, z: 1 } : dir;
+    this.flashImpact(x, 1, z, burstColor);
+    for (let i = 0; i < count * 2; i++) {
       const p = this.particles[this.particleCursor];
       this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
       const spreadAngle = (Math.random() - 0.5) * 1.35;
       const cosA = Math.cos(spreadAngle);
       const sinA = Math.sin(spreadAngle);
-      const dx = dir.x * cosA - dir.z * sinA;
-      const dz = dir.x * sinA + dir.z * cosA;
+      const dx = direction.x * cosA - direction.z * sinA;
+      const dz = direction.x * sinA + direction.z * cosA;
       const spd = 4.2 + Math.random() * 6.5;
       p.active = true;
       p.x = x;
@@ -6377,30 +6441,67 @@ export class GameEngine {
       p.vx = dx * spd;
       p.vy = 2.6 + Math.random() * 3.8;
       p.vz = dz * spd;
-      p.maxLife = 0.24 + Math.random() * 0.2;
+      p.maxLife = 1.6;
       p.life = p.maxLife;
       p.size = 0.75 + Math.random() * 0.75;
       p.color.setHex(burstColor);
+      p.decalColor = decalColor;
     }
 
     if (decalColor !== null) {
-      if (this.bloodDecals.length >= 56) {
-        const oldest = this.bloodDecals.shift();
-        if (oldest) {
-          this.scene.remove(oldest);
-          oldest.geometry.dispose();
-          (oldest.material as THREE.Material).dispose();
+      this.bloodRaycaster.set(new THREE.Vector3(x, 1, z), new THREE.Vector3(direction.x, 0, direction.z));
+      this.bloodRaycaster.far = 4;
+      this.arena.group.updateMatrixWorld(true);
+      const hit = this.bloodRaycaster.intersectObject(this.arena.group, true).find((intersection) => {
+        const object = intersection.object;
+        if (!(object instanceof THREE.Mesh) || !intersection.face) return false;
+        for (let parent: THREE.Object3D | null = object; parent; parent = parent.parent) {
+          if (!parent.visible) return false;
+        }
+        return !Array.isArray(object.material) && !object.material.transparent;
+      });
+      if (hit?.face) {
+        const worldMatrix = hit.object.matrixWorld.clone();
+        if (hit.object instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
+          const instanceMatrix = new THREE.Matrix4();
+          hit.object.getMatrixAt(hit.instanceId, instanceMatrix);
+          worldMatrix.multiply(instanceMatrix);
+        }
+        const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(worldMatrix));
+        if (Math.abs(normal.y) < 0.7) {
+          const decal = this.makeBloodDecal(decalColor);
+          decal.position.copy(hit.point).addScaledVector(normal, 0.025);
+          decal.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+          decal.scale.set(0.8, 1, 0.8);
         }
       }
-      const decal = createBloodDecalMesh(this.textures);
-      const s = 0.7 + Math.random() * 0.65;
-      decal.position.set(x + dir.x * 0.35 + (Math.random() - 0.5) * 0.35, 0.019, z + dir.z * 0.35 + (Math.random() - 0.5) * 0.35);
-      decal.rotation.y = Math.random() * Math.PI * 2;
-      decal.scale.set(s, 1, s);
-      (decal.material as THREE.MeshBasicMaterial).color.setHex(decalColor);
-      this.scene.add(decal);
-      this.bloodDecals.push(decal);
     }
+  }
+
+  private makeBloodDecal(color: number): THREE.Mesh {
+    if (this.bloodDecals.length >= 128) {
+      const oldest = this.bloodDecals.shift();
+      if (oldest) {
+        this.scene.remove(oldest);
+        oldest.geometry.dispose();
+        (oldest.material as THREE.Material).dispose();
+      }
+    }
+    const decal = createBloodDecalMesh(this.textures);
+    this.bloodDecalSerial++;
+    (decal.material as THREE.MeshBasicMaterial).color.setHex(color);
+    this.scene.add(decal);
+    this.bloodDecals.push(decal);
+    return decal;
+  }
+
+  private flashImpact(x: number, y: number, z: number, color: number): void {
+    const effect = this.impactLights[this.impactLightCursor];
+    this.impactLightCursor = (this.impactLightCursor + 1) % this.impactLights.length;
+    effect.life = 0.18;
+    effect.light.position.set(x, y, z);
+    effect.light.color.setHex(color);
+    effect.light.intensity = 6.3;
   }
 
   private createWebStrandLine(x1: number, z1: number, x2: number, z2: number): THREE.Line {
@@ -6416,7 +6517,8 @@ export class GameEngine {
   }
 
   private spawnParticles(x: number, y: number, z: number, count: number, colorHex: number, speed: number): void {
-    for (let i = 0; i < count; i++) {
+    this.flashImpact(x, y, z, colorHex);
+    for (let i = 0; i < Math.ceil(count * 1.5); i++) {
       const p = this.particles[this.particleCursor];
       this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
       const a = Math.random() * Math.PI * 2;
@@ -6428,10 +6530,11 @@ export class GameEngine {
       p.vx = Math.cos(a) * spd;
       p.vy = 2.2 + Math.random() * speed * 0.6;
       p.vz = Math.sin(a) * spd;
-      p.maxLife = 0.28 + Math.random() * 0.25;
+      p.maxLife = 0.4 + Math.random() * 0.3;
       p.life = p.maxLife;
       p.size = 0.75 + Math.random() * 0.85;
       p.color.setHex(colorHex);
+      p.decalColor = null;
     }
   }
 
@@ -6446,12 +6549,41 @@ export class GameEngine {
         p.active = false;
         _mat4.makeTranslation(0, -50, 0);
         this.particleInstanced.setMatrixAt(i, _mat4);
+        this.particleTrails.setMatrixAt(i, _mat4);
         continue;
       }
       p.vy -= 18 * dt;
-      p.x += p.vx * dt;
-      p.y = Math.max(0.08, p.y + p.vy * dt);
-      p.z += p.vz * dt;
+      const nextX = p.x + p.vx * dt;
+      const nextY = p.y + p.vy * dt;
+      const nextZ = p.z + p.vz * dt;
+      const groundThreshold = Math.hypot(nextX, nextZ) < 30 ? 0.1 : 12;
+      if (p.decalColor !== null && p.vy < 0 && nextY <= groundThreshold) {
+        _vec3.set(p.x, p.y, p.z);
+        _velocity.set(nextX - p.x, nextY - p.y, nextZ - p.z);
+        const distance = _velocity.length();
+        if (distance > 0) {
+          this.bloodRaycaster.set(_vec3, _velocity.multiplyScalar(1 / distance));
+          this.bloodRaycaster.far = distance;
+          const hit = this.bloodRaycaster.intersectObjects(this.arena.bloodGrounds, false)[0];
+          if (hit?.face) {
+            const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+            const decal = this.makeBloodDecal(p.decalColor);
+            decal.position.copy(hit.point).addScaledVector(normal, 0.025 + (this.bloodDecalSerial % 128) * 0.00015);
+            decal.quaternion.setFromUnitVectors(_up, normal);
+            decal.rotateY(Math.random() * Math.PI * 2);
+            const scale = 0.35 + p.size * 0.3;
+            decal.scale.set(scale, 1, scale);
+            p.active = false;
+            _mat4.makeTranslation(0, -50, 0);
+            this.particleInstanced.setMatrixAt(i, _mat4);
+            this.particleTrails.setMatrixAt(i, _mat4);
+            continue;
+          }
+        }
+      }
+      p.x = nextX;
+      p.y = p.decalColor === null ? Math.max(0.08, nextY) : nextY;
+      p.z = nextZ;
       const s = p.size * (p.life / p.maxLife);
       _vec3.set(p.x, p.y, p.z);
       _scaleVec.set(s, s, s);
@@ -6459,10 +6591,20 @@ export class GameEngine {
       _mat4.compose(_vec3, _quat, _scaleVec);
       this.particleInstanced.setMatrixAt(i, _mat4);
       this.particleInstanced.setColorAt(i, p.color);
+      _velocity.set(p.vx, p.vy, p.vz);
+      const trailLength = Math.min(3, _velocity.length() * 0.2);
+      _quat.setFromUnitVectors(_up, _velocity.normalize());
+      _vec3.set(p.x - p.vx * 0.025, p.y - p.vy * 0.025, p.z - p.vz * 0.025);
+      _scaleVec.set(s * 0.28, s * trailLength, s * 0.28);
+      _mat4.compose(_vec3, _quat, _scaleVec);
+      this.particleTrails.setMatrixAt(i, _mat4);
+      this.particleTrails.setColorAt(i, p.color);
     }
     if (dirty) {
       this.particleInstanced.instanceMatrix.needsUpdate = true;
       if (this.particleInstanced.instanceColor) this.particleInstanced.instanceColor.needsUpdate = true;
+      this.particleTrails.instanceMatrix.needsUpdate = true;
+      if (this.particleTrails.instanceColor) this.particleTrails.instanceColor.needsUpdate = true;
     }
   }
 
@@ -6597,6 +6739,10 @@ export class GameEngine {
     this.unbindInputListeners();
     this.clearDynamicEntities();
     this.atmosphere.dispose();
+    this.particleInstanced.geometry.dispose();
+    (this.particleInstanced.material as THREE.Material).dispose();
+    this.particleInstanced.dispose();
+    this.particleTrails.dispose();
     this.godRays?.dispose();
     this.textures.dispose();
     this.envRT.dispose();

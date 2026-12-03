@@ -250,7 +250,7 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextures {
     true
   );
 
-  // 5. Organic Crimson Blood Splatter Decal Texture
+  // 5. Neutral splatter mask, tinted by the impact material
   const bloodSplatter = makePixelTexture(
     64,
     (ctx, s) => {
@@ -271,9 +271,9 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextures {
       ];
       for (const [bx, by, br] of blobs) {
         const g = ctx.createRadialGradient(bx, by, br * 0.2, bx, by, br);
-        g.addColorStop(0, 'rgba(135, 10, 16, 0.96)');
-        g.addColorStop(0.65, 'rgba(92, 8, 12, 0.88)');
-        g.addColorStop(1, 'rgba(58, 4, 8, 0)');
+        g.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+        g.addColorStop(0.65, 'rgba(255, 255, 255, 0.88)');
+        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(bx, by, br, 0, Math.PI * 2);
@@ -285,7 +285,7 @@ export function createProceduralTextures(maxAniso: number): ProceduralTextures {
         const d = 12 + rand() * 17;
         const px = Math.round(32 + Math.cos(a) * d);
         const py = Math.round(32 + Math.sin(a) * d);
-        ctx.fillStyle = rand() > 0.4 ? 'rgba(145, 12, 18, 0.9)' : 'rgba(85, 6, 10, 0.85)';
+        ctx.fillStyle = rand() > 0.4 ? 'rgba(255, 255, 255, 0.9)' : 'rgba(255, 255, 255, 0.85)';
         ctx.fillRect(px, py, 2, 2);
       }
     },

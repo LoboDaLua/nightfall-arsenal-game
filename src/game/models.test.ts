@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createChestMesh, createEnemyRig, createGuardianLanternMesh, createMapArena, createPedestalMesh, createPlayerRig, createWeaponMesh } from './models';
+import { createChestMesh, createCorpsePropMesh, createEnemyRig, createGuardianLanternMesh, createMapArena, createNextWaveRuneMesh, createPedestalMesh, createPlayerRig, createRitualNodeMesh, createSealPylonMesh, createShrineMesh, createWeaponMesh } from './models';
 import { ENEMY_ARCHETYPES, WEAPONS } from './rules';
 import type { EnemyKind, WeaponId } from './types';
 import type { ProceduralTextures } from './textures';
@@ -161,5 +161,20 @@ test('lantern flames are visible through the cage bars', () => {
     const hit = ray.intersectObjects(root.children, true)[0]?.object;
     assert.ok(hit instanceof THREE.Mesh);
     assert.ok(hit.geometry instanceof THREE.OctahedronGeometry);
+  }
+});
+
+test('interest rings render over depth occluders from either side of the player', () => {
+  const roots = [
+    createChestMesh().root, createCorpsePropMesh(), createGuardianLanternMesh(),
+    createNextWaveRuneMesh(), createPedestalMesh({ kind: 'upgrade', upgradeId: 'w_twin_arc' }).root,
+    createRitualNodeMesh(0xffffff), createSealPylonMesh().root, createShrineMesh('w_twin_arc').root,
+  ];
+  for (const root of roots) {
+    const ring = root.children.find((object) => object instanceof THREE.Mesh && object.geometry instanceof THREE.RingGeometry);
+    assert.ok(ring instanceof THREE.Mesh);
+    assert.ok(ring.material instanceof THREE.MeshBasicMaterial);
+    assert.equal(ring.material.depthTest, false);
+    assert.ok(ring.renderOrder > 0);
   }
 });

@@ -204,7 +204,7 @@ export function createBloodDecalMesh(textures: ProceduralTextures): THREE.Mesh {
     map: textures.bloodSplatter,
     color: 0xffffff,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.72,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -2781,6 +2781,15 @@ export function createPickupPropMesh(kind: PickupKind): THREE.Group {
   return g;
 }
 
+function markInterestRing(mesh: THREE.Mesh): void {
+  const material = mesh.material;
+  if (material instanceof THREE.MeshBasicMaterial) {
+    material.depthTest = false;
+    material.fog = false;
+  }
+  mesh.renderOrder = 10;
+}
+
 export function createRitualNodeMesh(accentHex: number, isCandle = false): THREE.Group {
   const g = new THREE.Group();
   const ring = new THREE.Mesh(
@@ -2789,6 +2798,7 @@ export function createRitualNodeMesh(accentHex: number, isCandle = false): THREE
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
+  markInterestRing(ring);
   const crystal = new THREE.Mesh(
     isCandle ? new THREE.CylinderGeometry(0.12, 0.16, 0.55, 6) : new THREE.OctahedronGeometry(0.28, 0),
     makeMat({ color: accentHex, emissive: accentHex, emissiveIntensity: 1.45, roughness: 0.25 })
@@ -2812,6 +2822,7 @@ export function createCorpsePropMesh(): THREE.Group {
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.03;
+  markInterestRing(ring);
   const soul = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), glowMat);
   soul.position.y = 0.55;
   g.add(body, head, ring, soul);
@@ -2832,6 +2843,7 @@ export function createGuardianLanternMesh(): THREE.Group {
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.05;
+  markInterestRing(ring);
   g.add(cage, flame, ring);
   return g;
 }
@@ -2850,6 +2862,7 @@ export function createSealPylonMesh(): { root: THREE.Group; orb: THREE.Mesh } {
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
+  markInterestRing(ring);
   root.add(base, orb, ring);
   return { root, orb };
 }
@@ -2881,6 +2894,7 @@ export function createPedestalMesh(reward: PedestalRewardItem): {
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
+  markInterestRing(ring);
 
   const displayGroup = new THREE.Group();
   displayGroup.position.y = 1.58;
@@ -2949,6 +2963,7 @@ export function createChestMesh(): {
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
+  markInterestRing(ring);
 
   root.add(body, trim, clasp, lidGroup, ring);
   return { root, lidGroup };
@@ -2976,6 +2991,7 @@ export function createShrineMesh(nodeId: UpgradeNodeId): {
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.04;
+  markInterestRing(ring);
   root.add(plinth, obelisk, crystal, ring);
   return { root, crystal };
 }
@@ -2988,6 +3004,7 @@ export function createNextWaveRuneMesh(): THREE.Group {
   );
   outer.rotation.x = -Math.PI / 2;
   outer.position.y = 0.05;
+  markInterestRing(outer);
   const inner = new THREE.Mesh(
     new THREE.CircleGeometry(1.25, 8),
     new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false })
@@ -3039,6 +3056,7 @@ export function createSnareTrapMesh(): THREE.Group {
 
 export interface ArenaEnvironment {
   group: THREE.Group;
+  bloodGrounds: THREE.Mesh[];
   brazierLights: THREE.PointLight[];
   brazierFlames: THREE.Mesh[];
   swayChains: THREE.Group[];
@@ -3250,6 +3268,7 @@ export function createMapArena(
 ): ArenaEnvironment {
   const spec = MAPS[mapId];
   const group = new THREE.Group();
+  const bloodGrounds: THREE.Mesh[] = [];
   const brazierLights: THREE.PointLight[] = [];
   const brazierFlames: THREE.Mesh[] = [];
   const swayChains: THREE.Group[] = [];
@@ -3290,6 +3309,7 @@ export function createMapArena(
     island.position.y = -1.2;
     island.receiveShadow = true;
     group.add(island);
+    bloodGrounds.push(island);
 
     const seaColor = mapId === 4 ? 0x082f49 : mapId === 5 ? 0xb91c1c : 0x6b0f13;
     const seaEmissive = mapId === 4 ? 0x0369a1 : mapId === 5 ? 0x991b1b : 0x7f1d1d;
@@ -3305,6 +3325,7 @@ export function createMapArena(
     lavaPlane = new THREE.Mesh(lavaGeo, lavaMat);
     lavaPlane.position.y = -0.68;
     group.add(lavaPlane);
+    bloodGrounds.push(lavaPlane);
   } else {
     const groundGeo = new THREE.PlaneGeometry(130, 130, 28, 28);
     groundGeo.rotateX(-Math.PI / 2);
@@ -3323,6 +3344,7 @@ export function createMapArena(
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.receiveShadow = true;
     group.add(ground);
+    bloodGrounds.push(ground);
   }
 
   const stoneColorHex =
@@ -3356,6 +3378,7 @@ export function createMapArena(
   arenaFloor.position.y = 0.015;
   arenaFloor.receiveShadow = true;
   group.add(arenaFloor);
+  bloodGrounds.push(arenaFloor);
 
   // Gothic crenellated battlement stones + iron spikes around playable perimeter
   const markerCount = 32;
@@ -4054,6 +4077,7 @@ export function createMapArena(
 
   return {
     group,
+    bloodGrounds,
     brazierLights,
     brazierFlames,
     swayChains,
