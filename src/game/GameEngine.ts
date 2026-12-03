@@ -2,15 +2,36 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { soundEngine } from './audio';
 import {
+  LATIN_INCANTATIONS,
+  LIMBO_PUZZLE_STEPS,
+  LIMBO_WALLS,
+  MAP1_RITUAL_STEPS,
+  RITUAL_STAR_POINTS,
+  SATAN_ALTAR_POSITIONS,
+  SATAN_PART_META,
+  TREACHERY_CONDUIT_POSITIONS,
+  TREACHERY_PILLAR_POSITIONS,
+  TREACHERY_SEAL_PYLONS,
+  VIOLENCE_FORGE_STEPS,
+  getSatanPartForHp,
+  isOnBlackIce,
+  resolveCircleWallCollisions,
+} from './campaign';
+import {
   createAcidPoolMesh,
+  createBloodDecalMesh,
   createChestMesh,
   createContactShadow,
+  createCorpsePropMesh,
   createEnemyRig,
+  createGuardianLanternMesh,
   createMapArena,
   createNextWaveRuneMesh,
   createPedestalMesh,
   createPickupPropMesh,
   createPlayerRig,
+  createRitualNodeMesh,
+  createSealPylonMesh,
   createShrineMesh,
   createSnareTrapMesh,
   createWeaponMesh,
@@ -85,7 +106,8 @@ interface ActiveEnemy {
   lastHitWasWeakPoint: boolean;
   damageMult: number;
   speedMult: number;
-  state: 'chase' | 'windup' | 'attack' | 'recover' | 'leap' | 'phase' | 'ko';
+  state: 'chase' | 'windup' | 'attack' | 'recover' | 'leap' | 'charge' | 'phase' | 'ko';
+  attackVariant: 'normal' | 'leap' | 'charge' | 'tongue';
   stateTimer: number;
   attackCooldown: number;
   hasToken: boolean;
@@ -101,6 +123,11 @@ interface ActiveEnemy {
   leapStartZ: number;
   leapTargetX: number;
   leapTargetZ: number;
+  chargeDirX: number;
+  chargeDirZ: number;
+  chargeSpeed: number;
+  chargeHitDone: boolean;
+  tongueTimer: number;
   webLine: THREE.Line | null;
   telegraphRing: THREE.Mesh | null;
   burstShotsLeft: number;
@@ -108,6 +135,7 @@ interface ActiveEnemy {
   bossPattern: number;
   koTimer: number;
   squashY: number;
+  disguised: boolean;
 }
 
 type ProjectileKind =
@@ -133,6 +161,7 @@ type ProjectileKind =
   | 'star_arrow'
   | 'star_shard'
   | 'palm_wave'
+  | 'saunfrdv_shot'
   | 'enemy_bullet'
   | 'enemy_sniper'
   | 'enemy_arrow'
@@ -143,7 +172,8 @@ type ProjectileKind =
   | 'enemy_wisp'
   | 'enemy_blight'
   | 'enemy_flask'
-  | 'enemy_paladin_wave';
+  | 'enemy_paladin_wave'
+  | 'enemy_chain';
 
 interface Projectile {
   active: boolean;
@@ -263,6 +293,29 @@ interface ActiveShrine {
   crystal: THREE.Mesh;
 }
 
+interface WorldObjectiveNode {
+  id: number;
+  kind: 'ritual_step' | 'corpse' | 'pyre' | 'limbo_puzzle' | 'forge_anvil' | 'seal_pylon' | 'ice_prison' | 'satan_altar';
+  x: number;
+  z: number;
+  title: string;
+  subtitle: string;
+  actionLabel: string;
+  accentHex: string;
+  completed: boolean;
+  pointIndex?: number;
+  incantationText?: string;
+  mesh: THREE.Group;
+}
+
+interface GuardianLanternState {
+  active: boolean;
+  x: number;
+  z: number;
+  life: number;
+  mesh: THREE.Group | null;
+}
+
 interface LifebarDomSlot {
   root: HTMLDivElement;
   statusRow: HTMLDivElement;
@@ -337,7 +390,10 @@ export class GameEngine {
   private pedestals: ActivePedestal[] = [];
   private chests: ActiveChest[] = [];
   private shrines: ActiveShrine[] = [];
+  private bloodDecals: THREE.Mesh[] = [];
   private nextWaveRune: { x: number; z: number; mesh: THREE.Group } | null = null;
+  private objectiveNodes: WorldObjectiveNode[] = [];
+  private guardianLantern: GuardianLanternState = { active: false, x: 0, z: 0, life: 0, mesh: null };
   private activeAttackTokens = 0;
   private nextEntityId = 1;
 
@@ -351,6 +407,31 @@ export class GameEngine {
   private ownedWeapons: WeaponId[] = ['sword'];
   private wearableId: WearableId | null = null;
   private activeUpgrades: Partial<Record<UpgradeNodeId, number>> = {};
+
+  // Campaign Progression & Mechanics (Maps 1–5)
+  private violencePoints = 0;
+  private weaponParts = 0;
+  private soulShards = 0;
+  private saunfrdvUnlocked = false;
+  private forgeStep = 0;
+  private carryingCorpse = false;
+  private ritualProgress = 0;
+  private ritualRequired = 0;
+  private objectiveTitle: string | null = null;
+  private limboUnlockedGates = 0;
+  private hasExitKey = false;
+  private sealsBroken = 0;
+  private icePillarDestroyed = [false, false, false, false];
+  private conduitCooldowns = [0, 0];
+  private curseActive = false;
+  private curseTickTimer = 0;
+  private cainCurseTimer = 11.0;
+  private cainMarkDimTimer = 0;
+  private satanPart = 1;
+  private satanStaggerTimer = 0;
+  private satanAltarsLit = [false, false, false, false];
+  private satanKneeling = false;
+  private abyssRingRadius = 21.5;
 
   // LoL-Inspired Wearable Passives
   private bansheeReady = true;
@@ -373,6 +454,9 @@ export class GameEngine {
   private shrineClaimed = false;
   private portalActive = false;
   private portalWarpTimer = 0;
+  private saltDrawnSegments = [false, false, false, false, false];
+  private candlesPlaced = [false, false, false, false, false];
+  private pyreLit = false;
 
   private playerX = 0;
   private playerZ = 0;
@@ -390,6 +474,7 @@ export class GameEngine {
   private playerHitFlashTimer = 0;
   private playerWalkCycle = 0;
   private playerSquashY = 1;
+  private playerRecoilZ = 0;
 
   private weaponId: WeaponId = 'sword';
   private primaryCooldown = 0;
@@ -402,6 +487,8 @@ export class GameEngine {
   private gauntletComboStep = 0;
   private orbitalTimer = 0;
   private blockTimer = 0;
+  private parryWindowTimer = 0;
+  private parryCooldown = 0;
   private dashTimer = 0;
   private dashCharges = 1;
   private dashRechargeTimer = 0;
@@ -836,6 +923,66 @@ export class GameEngine {
     this.scene.add(this.arena.group);
     this.applyMapAtmosphere(mapId);
     this.setPortalVisualActive(false);
+
+    this.limboUnlockedGates = 0;
+    this.hasExitKey = false;
+    this.forgeStep = 0;
+    this.carryingCorpse = false;
+    this.playerRig.carriedCorpse.visible = false;
+    this.ritualProgress = 0;
+    this.ritualRequired = 0;
+    this.objectiveTitle = null;
+    this.sealsBroken = 0;
+    this.icePillarDestroyed = [false, false, false, false];
+    this.conduitCooldowns = [0, 0];
+    this.curseActive = false;
+    this.cainCurseTimer = 11.0;
+    this.cainMarkDimTimer = 0;
+    this.saltDrawnSegments = [false, false, false, false, false];
+    this.candlesPlaced = [false, false, false, false, false];
+    this.pyreLit = false;
+    this.satanPart = 1;
+    this.satanStaggerTimer = 0;
+    this.satanAltarsLit = [false, false, false, false];
+    this.satanKneeling = false;
+    this.abyssRingRadius = 21.5;
+
+    if (mapId === 4 || mapId === 5) {
+      this.saunfrdvUnlocked = true;
+    }
+    this.syncLimboGateVisuals();
+    this.syncMap1RitualVisuals();
+  }
+
+  private syncMap1RitualVisuals(): void {
+    if (this.mapId !== 1) return;
+    if (this.arena.ritualSaltArcs) {
+      for (let i = 0; i < this.arena.ritualSaltArcs.length; i++) {
+        this.arena.ritualSaltArcs[i].visible = Boolean(this.saltDrawnSegments[i]);
+      }
+    }
+    if (this.arena.ritualSaltLines) {
+      for (let i = 0; i < this.arena.ritualSaltLines.length; i++) {
+        this.arena.ritualSaltLines[i].visible = Boolean(this.saltDrawnSegments[i]);
+      }
+    }
+    if (this.arena.ritualCandles) {
+      for (let i = 0; i < this.arena.ritualCandles.length; i++) {
+        this.arena.ritualCandles[i].visible = Boolean(this.candlesPlaced[i]);
+      }
+    }
+    if (this.arena.ritualPyreFlame) {
+      this.arena.ritualPyreFlame.visible = this.pyreLit;
+    }
+  }
+
+  private syncLimboGateVisuals(): void {
+    if (!this.arena.gateMeshes) return;
+    for (const w of LIMBO_WALLS) {
+      if (w.gateWave === undefined) continue;
+      const g = this.arena.gateMeshes[w.id];
+      if (g) g.visible = this.limboUnlockedGates < w.gateWave;
+    }
   }
 
   private setPortalVisualActive(active: boolean): void {
@@ -933,16 +1080,25 @@ export class GameEngine {
       this.bufferedSecondary = 0.14;
     } else if (code === 'KeyH') {
       this.usePotion();
-    } else if (code === 'KeyE' || code === 'KeyF') {
+    } else if (code === 'KeyE') {
       this.interactNearest();
+    } else if (code === 'KeyF') {
+      this.triggerParry();
     } else if (code === 'KeyG') {
       this.triggerNextWave();
     } else if (code === 'KeyQ') {
       this.cycleWeapon(1);
     } else if (code.startsWith('Digit')) {
-      const idx = Number.parseInt(code.replace('Digit', ''), 10) - 1;
-      if (idx >= 0 && idx < this.ownedWeapons.length) {
-        this.equipWeapon(this.ownedWeapons[idx]);
+      const num = Number.parseInt(code.replace('Digit', ''), 10);
+      if (num === 4) {
+        if (this.saunfrdvUnlocked) {
+          this.equipWeapon('saunfrdv');
+        }
+      } else {
+        const idx = num - 1;
+        if (idx >= 0 && idx < this.ownedWeapons.length) {
+          this.equipWeapon(this.ownedWeapons[idx]);
+        }
       }
     }
   };
@@ -999,15 +1155,30 @@ export class GameEngine {
     if (this.screen === 'playing') this.bufferedDash = 0.14;
   }
 
+  public triggerParry(): boolean {
+    if (this.screen !== 'playing' || this.parryCooldown > 0) return false;
+    this.parryWindowTimer = 0.38;
+    this.parryCooldown = 1.0;
+    this.playerRig.parryRing.visible = true;
+    soundEngine.playDash();
+    this.emitHud();
+    return true;
+  }
+
   public cycleWeapon(dir = 1): void {
-    if (this.ownedWeapons.length <= 1) return;
-    const cur = this.ownedWeapons.indexOf(this.weaponId);
-    const next = (cur + dir + this.ownedWeapons.length) % this.ownedWeapons.length;
-    this.equipWeapon(this.ownedWeapons[next]);
+    const allOwned: WeaponId[] = this.saunfrdvUnlocked
+      ? [...this.ownedWeapons, 'saunfrdv']
+      : [...this.ownedWeapons];
+    if (allOwned.length <= 1) return;
+    const cur = allOwned.indexOf(this.weaponId);
+    const next = (cur + dir + allOwned.length) % allOwned.length;
+    this.equipWeapon(allOwned[next]);
   }
 
   public equipWeapon(id: WeaponId): void {
-    if (!this.ownedWeapons.includes(id) || this.weaponId === id) return;
+    const allowed =
+      this.ownedWeapons.includes(id) || (id === 'saunfrdv' && this.saunfrdvUnlocked);
+    if (!allowed || this.weaponId === id) return;
     this.weaponId = id;
     this.playerRig.setWeapon(id);
     this.primaryCooldown = 0;
@@ -1065,8 +1236,28 @@ export class GameEngine {
   private enterWaveRewardPhase(): void {
     this.waveClearDelayTimer = 0;
     this.clearRewardProps();
+    this.clearObjectiveNodes();
     this.pedestalClaimed = false;
     this.chestOpened = false;
+
+    this.spawnObjectiveNodesForWaveClear(this.wave);
+
+    if (this.hasIncompleteObjective()) {
+      this.waveRewardState = 'objective';
+      soundEngine.playWaveStart();
+      this.setBanner(
+        `WAVE CLEARED · ${this.objectiveTitle?.toUpperCase() ?? 'COMPLETE OBJECTIVE'} TO UNLOCK REWARDS!`,
+        3.2
+      );
+      this.emitHud();
+      return;
+    }
+
+    this.revealWaveRewards();
+  }
+
+  private revealWaveRewards(): void {
+    if (this.pedestals.length > 0 || this.chests.length > 0) return;
     this.waveRewardState = 'claiming';
 
     const rewards = generateWaveRewardPedestals(
@@ -1107,14 +1298,387 @@ export class GameEngine {
     this.scene.add(runeMesh);
     this.nextWaveRune = { x: 2.8, z: 2.2, mesh: runeMesh };
 
-    soundEngine.playWaveStart();
+    soundEngine.playUpgrade();
     this.setBanner(
       this.wave >= MAPS[this.mapId].waves
-        ? 'WAVE CLEARED · PICK 1 PEDESTAL & OPEN CHEST BEFORE THE BOSS!'
-        : 'WAVE CLEARED · PICK 1 PEDESTAL & OPEN FREE CHEST',
+        ? 'RITUAL COMPLETE · CLAIM GEAR & STEP ON BOSS RUNE!'
+        : 'OBJECTIVE COMPLETE · CLAIM GEAR & ENTER NEXT WAVE RUNE!',
       3.0
     );
     this.emitHud();
+  }
+
+  private clearObjectiveNodes(): void {
+    for (const node of this.objectiveNodes) {
+      this.scene.remove(node.mesh);
+    }
+    this.objectiveNodes.length = 0;
+    this.carryingCorpse = false;
+    this.playerRig.carriedCorpse.visible = false;
+  }
+
+  private hasIncompleteObjective(): boolean {
+    return this.objectiveNodes.some((n) => !n.completed);
+  }
+
+  private getObjectiveProgressText(): string | null {
+    if (this.mapId === 5 && this.satanPart === 4) {
+      const lit = this.satanAltarsLit.filter(Boolean).length;
+      return `${lit}/4`;
+    }
+    if (!this.objectiveTitle || this.objectiveNodes.length === 0) return null;
+    return `${this.ritualProgress}/${this.ritualRequired}`;
+  }
+
+  private spawnObjectiveNodesForWaveClear(wave: number): void {
+    this.ritualProgress = 0;
+    this.ritualRequired = 0;
+    this.objectiveTitle = null;
+
+    if (this.mapId === 1) {
+      const step = MAP1_RITUAL_STEPS[wave];
+      if (!step) return;
+      this.objectiveTitle = step.title;
+      this.ritualRequired = step.requiredCount;
+
+      if (step.id === 'salt_star' || step.id === 'place_candles' || step.id === 'latin_incantation') {
+        const accent = step.id === 'salt_star' ? 0xe2e8f0 : step.id === 'place_candles' ? 0xf59e0b : 0xc084fc;
+        for (let i = 0; i < RITUAL_STAR_POINTS.length; i++) {
+          const pt = RITUAL_STAR_POINTS[i];
+          const mesh = createRitualNodeMesh(accent, step.id !== 'salt_star');
+          mesh.position.set(pt.x, 0, pt.z);
+          this.scene.add(mesh);
+          this.objectiveNodes.push({
+            id: this.nextEntityId++,
+            kind: 'ritual_step',
+            x: pt.x,
+            z: pt.z,
+            title: step.title,
+            subtitle: step.id === 'latin_incantation' ? LATIN_INCANTATIONS[i] : step.actionHint,
+            actionLabel: step.id === 'salt_star' ? '[E] Draw Salt' : step.id === 'place_candles' ? '[E] Place Candle' : '[E] Chant Verse',
+            accentHex: step.id === 'salt_star' ? '#e2e8f0' : step.id === 'place_candles' ? '#f59e0b' : '#c084fc',
+            completed: false,
+            pointIndex: i,
+            incantationText: step.id === 'latin_incantation' ? LATIN_INCANTATIONS[i] : undefined,
+            mesh,
+          });
+        }
+      } else if (step.id === 'drag_bodies') {
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + 0.6;
+          const cx = Math.sin(a) * 10.5;
+          const cz = Math.cos(a) * 10.5;
+          const cMesh = createCorpsePropMesh();
+          cMesh.position.set(cx, 0, cz);
+          this.scene.add(cMesh);
+          this.objectiveNodes.push({
+            id: this.nextEntityId++,
+            kind: 'corpse',
+            x: cx,
+            z: cz,
+            title: 'Slain Offering',
+            subtitle: 'Carry back to center ritual circle',
+            actionLabel: '[E] Carry Body',
+            accentHex: '#c084fc',
+            completed: false,
+            mesh: cMesh,
+          });
+        }
+        const pyreMesh = createRitualNodeMesh(0xa855f7, false);
+        pyreMesh.position.set(0, 0, 0);
+        this.scene.add(pyreMesh);
+        this.objectiveNodes.push({
+          id: this.nextEntityId++,
+          kind: 'pyre',
+          x: 0,
+          z: 0,
+          title: 'Ritual Center',
+          subtitle: 'Drop carried bodies into the circle',
+          actionLabel: '[E] Place Offering',
+          accentHex: '#a855f7',
+          completed: false,
+          mesh: pyreMesh,
+        });
+      } else if (step.id === 'burn_bodies') {
+        const pyreMesh = createRitualNodeMesh(0xf97316, true);
+        pyreMesh.position.set(0, 0, 0);
+        this.scene.add(pyreMesh);
+        this.objectiveNodes.push({
+          id: this.nextEntityId++,
+          kind: 'pyre',
+          x: 0,
+          z: 0,
+          title: 'Ignite the Pyre',
+          subtitle: 'Burn offerings to summon The HellHound',
+          actionLabel: '[E] Ignite Pyre',
+          accentHex: '#f97316',
+          completed: false,
+          mesh: pyreMesh,
+        });
+      }
+    } else if (this.mapId === 2) {
+      const pStep = LIMBO_PUZZLE_STEPS[wave];
+      if (!pStep) return;
+      this.objectiveTitle = pStep.title;
+      this.ritualRequired = pStep.nodes.length;
+      for (const pt of pStep.nodes) {
+        const mesh = createRitualNodeMesh(0x38bdf8, false);
+        mesh.position.set(pt.x, 0, pt.z);
+        this.scene.add(mesh);
+        this.objectiveNodes.push({
+          id: this.nextEntityId++,
+          kind: 'limbo_puzzle',
+          x: pt.x,
+          z: pt.z,
+          title: pStep.title,
+          subtitle: 'Attune both seals to unlock the next corridor',
+          actionLabel: '[E] Attune Seal',
+          accentHex: '#38bdf8',
+          completed: false,
+          mesh,
+        });
+      }
+    } else if (this.mapId === 3) {
+      const fStep = VIOLENCE_FORGE_STEPS[wave];
+      if (!fStep) return;
+      if (this.violencePoints < fStep.vpCost) {
+        this.violencePoints = fStep.vpCost;
+      }
+      this.objectiveTitle = `Forge: ${fStep.partName}`;
+      this.ritualRequired = 1;
+      const mesh = createRitualNodeMesh(0xef4444, false);
+      mesh.position.set(0, 0, 4.5);
+      this.scene.add(mesh);
+      this.objectiveNodes.push({
+        id: this.nextEntityId++,
+        kind: 'forge_anvil',
+        x: 0,
+        z: 4.5,
+        title: `Blood Forge (${fStep.partName})`,
+        subtitle: `Costs ${fStep.vpCost} VP · Assemble SaunFRDV prototype (${wave}/5)`,
+        actionLabel: '[E] Forge Part',
+        accentHex: '#ef4444',
+        completed: false,
+        mesh,
+      });
+    } else if (this.mapId === 4) {
+      const pylonPt = TREACHERY_SEAL_PYLONS[wave - 1];
+      if (!pylonPt) return;
+      this.objectiveTitle = `Break Frost Seal ${wave}/5`;
+      this.ritualRequired = 1;
+      const built = createSealPylonMesh();
+      built.root.position.set(pylonPt.x, 0, pylonPt.z);
+      this.scene.add(built.root);
+      this.objectiveNodes.push({
+        id: this.nextEntityId++,
+        kind: 'seal_pylon',
+        x: pylonPt.x,
+        z: pylonPt.z,
+        title: `Satan's Seal Pylon ${wave}/5`,
+        subtitle: 'Interact [E] or shoot with SaunFRDV to shatter seal',
+        actionLabel: '[E] Shatter Seal',
+        accentHex: '#22d3ee',
+        completed: false,
+        mesh: built.root,
+      });
+    }
+  }
+
+  private interactObjectiveNode(node: WorldObjectiveNode): boolean {
+    if (node.completed) return false;
+
+    if (node.kind === 'ritual_step') {
+      node.completed = true;
+      this.ritualProgress += 1;
+      this.scene.remove(node.mesh);
+      soundEngine.playRitualStep(false);
+
+      const step = MAP1_RITUAL_STEPS[this.wave];
+      const idx = node.pointIndex ?? 0;
+      if (step?.id === 'salt_star') {
+        this.saltDrawnSegments[idx] = true;
+        this.syncMap1RitualVisuals();
+        this.spawnParticles(node.x, 0.25, node.z, 18, 0xf8fafc, 6.2);
+      } else if (step?.id === 'place_candles') {
+        this.candlesPlaced[idx] = true;
+        this.syncMap1RitualVisuals();
+        this.spawnParticles(node.x, 0.65, node.z, 16, 0xf59e0b, 6.0);
+      } else {
+        this.spawnParticles(node.x, 0.8, node.z, 14, 0xc084fc, 6.5);
+      }
+
+      if (node.incantationText) {
+        this.spawnDamagePopup(node.x, 2.0, node.z, node.incantationText, {
+          color: '#facc15',
+          fontSize: 14,
+        });
+      }
+      if (!this.hasIncompleteObjective() && this.waveRewardState === 'objective') {
+        this.revealWaveRewards();
+      } else {
+        this.emitHud();
+      }
+      return true;
+    }
+
+    if (node.kind === 'corpse') {
+      if (this.carryingCorpse) {
+        this.setBanner('ALREADY CARRYING A BODY · BRING IT TO CENTER CIRCLE!', 1.5);
+        return false;
+      }
+      node.completed = true;
+      this.carryingCorpse = true;
+      this.playerRig.carriedCorpse.visible = true;
+      this.scene.remove(node.mesh);
+      soundEngine.playPickup();
+      this.setBanner('OFFERING PICKED UP · BRING TO CENTER CIRCLE!', 1.8);
+      this.emitHud();
+      return true;
+    }
+
+    if (node.kind === 'pyre') {
+      if (this.wave === 4) {
+        if (!this.carryingCorpse) {
+          this.setBanner('FIND A SLAIN BODY FIRST!', 1.4);
+          return false;
+        }
+        this.carryingCorpse = false;
+        this.playerRig.carriedCorpse.visible = false;
+        this.ritualProgress += 1;
+        soundEngine.playRitualStep(false);
+        this.spawnParticles(node.x, 0.9, node.z, 14, 0xa855f7, 6);
+        if (this.ritualProgress >= this.ritualRequired) {
+          node.completed = true;
+          this.scene.remove(node.mesh);
+          if (!this.hasIncompleteObjective() && this.waveRewardState === 'objective') {
+            this.revealWaveRewards();
+            return true;
+          }
+        }
+      } else {
+        node.completed = true;
+        this.ritualProgress = 1;
+        this.pyreLit = true;
+        this.syncMap1RitualVisuals();
+        this.scene.remove(node.mesh);
+        soundEngine.playRitualStep(true);
+        this.spawnParticles(0, 1.4, 0, 28, 0xf97316, 9);
+        if (!this.hasIncompleteObjective() && this.waveRewardState === 'objective') {
+          this.revealWaveRewards();
+          return true;
+        }
+      }
+      this.emitHud();
+      return true;
+    }
+
+    if (node.kind === 'limbo_puzzle') {
+      node.completed = true;
+      this.ritualProgress += 1;
+      this.scene.remove(node.mesh);
+      soundEngine.playRitualStep(false);
+      this.spawnParticles(node.x, 0.9, node.z, 16, 0x38bdf8, 6.5);
+      if (this.ritualProgress >= this.ritualRequired) {
+        this.limboUnlockedGates = Math.max(this.limboUnlockedGates, this.wave);
+        this.syncLimboGateVisuals();
+        if (!this.hasIncompleteObjective() && this.waveRewardState === 'objective') {
+          this.revealWaveRewards();
+          return true;
+        }
+        this.setBanner('LIMBO GATE UNSEALED · PATH OPEN!', 2.2);
+      }
+      this.emitHud();
+      return true;
+    }
+
+    if (node.kind === 'forge_anvil') {
+      const fStep = VIOLENCE_FORGE_STEPS[this.wave];
+      const cost = fStep ? fStep.vpCost : 0;
+      this.violencePoints = Math.max(0, this.violencePoints - cost);
+      this.weaponParts = Math.max(0, this.weaponParts - 1);
+      this.forgeStep = Math.max(this.forgeStep, this.wave);
+      node.completed = true;
+      this.ritualProgress = 1;
+      this.scene.remove(node.mesh);
+      soundEngine.playForgeHammer();
+      this.spawnParticles(node.x, 1.2, node.z, 22, 0xf97316, 8.5);
+      if (!this.hasIncompleteObjective() && this.waveRewardState === 'objective') {
+        this.revealWaveRewards();
+        return true;
+      }
+      this.setBanner(`FORGED PART ${this.forgeStep}/5: ${fStep?.partName.toUpperCase() ?? 'PROTOTYPE'}`, 2.2);
+      this.emitHud();
+      return true;
+    }
+
+    if (node.kind === 'seal_pylon') {
+      node.completed = true;
+      this.ritualProgress = 1;
+      this.sealsBroken += 1;
+      this.scene.remove(node.mesh);
+      soundEngine.playIceShatter();
+      this.spawnParticles(node.x, 1.6, node.z, 24, 0x38bdf8, 8.5);
+      if (this.arena.satanIcePrison) {
+        const ringIdx = 2 + (this.sealsBroken - 1);
+        const ringChild = this.arena.satanIcePrison.children[ringIdx];
+        if (ringChild) ringChild.visible = false;
+      }
+      if (!this.hasIncompleteObjective() && this.waveRewardState === 'objective') {
+        this.revealWaveRewards();
+        return true;
+      }
+      this.setBanner(`FROST SEAL SHATTERED (${this.sealsBroken}/5)!`, 2.2);
+      this.emitHud();
+      return true;
+    }
+
+    if (node.kind === 'ice_prison') {
+      node.completed = true;
+      this.scene.remove(node.mesh);
+      if (this.arena.satanIcePrison) this.arena.satanIcePrison.visible = false;
+      this.setPortalVisualActive(true);
+      soundEngine.playIceShatter();
+      soundEngine.playExplosion();
+      this.spawnParticles(0, 2.2, 0, 38, 0x38bdf8, 11);
+      this.setBanner("SATAN'S ICE PRISON SHATTERED · ENTER NORTH PORTAL TO CONFRONT HIM!", 3.5);
+      this.emitHud();
+      return true;
+    }
+
+    if (node.kind === 'satan_altar') {
+      node.completed = true;
+      this.scene.remove(node.mesh);
+      const idx = SATAN_ALTAR_POSITIONS.findIndex(
+        (p) => Math.hypot(p.x - node.x, p.z - node.z) < 0.8
+      );
+      if (idx >= 0) {
+        this.satanAltarsLit[idx] = true;
+        if (this.arena.satanAltars?.[idx]) {
+          this.arena.satanAltars[idx].visible = false;
+        }
+      }
+      soundEngine.playRitualStep(true);
+      this.spawnParticles(node.x, 1.5, node.z, 20, 0xa855f7, 7.5);
+      const litCount = this.satanAltarsLit.filter(Boolean).length;
+      if (litCount >= 4) {
+        const satan = this.enemies.find((e) => e.kind === 'boss_satan' && e.state !== 'ko');
+        if (satan) {
+          satan.hp = Math.min(satan.hp, Math.round(satan.maxHp * 0.2));
+          satan.coreExposedTimer = 4.0;
+          if (satan.rig.specialPart) satan.rig.specialPart.visible = false;
+          this.satanPart = 5;
+          this.spawnParticles(satan.x, 2.2, satan.z, 34, 0xfacc15, 11);
+          soundEngine.playExplosion();
+          this.setBanner('ALL 4 ALTARS LIT · PART V: THE TRUE DEVIL!', 3.2);
+        }
+      } else {
+        this.setBanner(`RITUAL ALTAR LIT (${litCount}/4)!`, 1.8);
+      }
+      this.emitHud();
+      return true;
+    }
+
+    return false;
   }
 
   private spawnWorldChest(x: number, z: number): void {
@@ -1149,18 +1713,41 @@ export class GameEngine {
     if (this.screen !== 'playing') return null;
 
     if (this.portalActive && Math.hypot(this.playerX - PORTAL_PAD_X, this.playerZ - PORTAL_PAD_Z) <= 3.1) {
+      const lockedByKey = this.mapId === 2 && !this.hasExitKey;
+      const lockedByPrison = this.mapId === 4 && this.hasIncompleteObjective();
       return {
         kind: 'portal',
         title: 'North Rift Portal',
-        subtitle: `Warp to Map ${Math.min(5, this.mapId + 1)}: ${MAPS[Math.min(5, this.mapId + 1) as MapId].name}`,
-        badge: 'PORTAL',
+        subtitle: lockedByKey
+          ? 'Locked · Collect The Guardian Exit Key first'
+          : lockedByPrison
+          ? "Locked · Shatter Satan's Ice Prison at center"
+          : `Warp to Map ${Math.min(5, this.mapId + 1)}: ${MAPS[Math.min(5, this.mapId + 1) as MapId].name}`,
+        badge: lockedByKey || lockedByPrison ? 'LOCKED' : 'PORTAL',
         accentHex: `#${MAPS[this.mapId].accentHex.toString(16).padStart(6, '0')}`,
-        actionLabel: '[E] Enter Portal',
+        actionLabel: lockedByKey || lockedByPrison ? 'LOCKED' : '[E] Enter Portal',
       };
     }
 
-    let bestDist = 2.85;
+    let bestDist = 3.0;
     let best: NearbyInteractableSnapshot | null = null;
+
+    for (const node of this.objectiveNodes) {
+      if (node.completed) continue;
+      if (node.kind === 'pyre' && this.wave === 4 && !this.carryingCorpse) continue;
+      const d = Math.hypot(this.playerX - node.x, this.playerZ - node.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = {
+          kind: 'objective',
+          title: node.title,
+          subtitle: node.subtitle,
+          badge: 'OBJECTIVE',
+          accentHex: node.accentHex,
+          actionLabel: node.actionLabel,
+        };
+      }
+    }
 
     for (const c of this.chests) {
       if (c.opened) continue;
@@ -1244,13 +1831,18 @@ export class GameEngine {
       const d = Math.hypot(this.playerX - this.nextWaveRune.x, this.playerZ - this.nextWaveRune.z);
       if (d < bestDist) {
         const nextIsBoss = this.wave >= MAPS[this.mapId].waves;
+        const blocked = this.hasIncompleteObjective();
         best = {
           kind: 'next_wave',
           title: nextIsBoss ? 'Boss Summon Rune' : `Wave ${this.wave + 1} Rune`,
-          subtitle: nextIsBoss ? `Summon ${MAPS[this.mapId].bossName}` : 'Begin the next wave',
-          badge: 'READY',
-          accentHex: '#facc15',
-          actionLabel: '[E] / [G] Start',
+          subtitle: blocked
+            ? `Complete ${this.objectiveTitle ?? 'objective'} first`
+            : nextIsBoss
+            ? `Summon ${MAPS[this.mapId].bossName}`
+            : 'Begin the next wave',
+          badge: blocked ? 'SEALED' : 'READY',
+          accentHex: blocked ? '#94a3b8' : '#facc15',
+          actionLabel: blocked ? 'OBJECTIVE PENDING' : '[E] / [G] Start',
         };
       }
     }
@@ -1262,11 +1854,30 @@ export class GameEngine {
     if (this.screen !== 'playing') return false;
 
     if (this.portalActive && Math.hypot(this.playerX - PORTAL_PAD_X, this.playerZ - PORTAL_PAD_Z) <= 3.1) {
+      if (this.mapId === 2 && !this.hasExitKey) {
+        this.setBanner('COLLECT THE GUARDIAN EXIT KEY FIRST!', 1.8);
+        return false;
+      }
+      if (this.mapId === 4 && this.hasIncompleteObjective()) {
+        this.setBanner("SHATTER SATAN'S ICE PRISON AT CENTER FIRST!", 1.8);
+        return false;
+      }
       this.beginPortalWarp();
       return true;
     }
 
-    // Prioritize Chest -> Pedestal -> Shrine -> Next Wave Rune
+    let nearestObj: WorldObjectiveNode | null = null;
+    let bestObjDist = 3.0;
+    for (const node of this.objectiveNodes) {
+      if (node.completed) continue;
+      if (node.kind === 'pyre' && this.wave === 4 && !this.carryingCorpse) continue;
+      const d = Math.hypot(this.playerX - node.x, this.playerZ - node.z);
+      if (d < bestObjDist) {
+        bestObjDist = d;
+        nearestObj = node;
+      }
+    }
+
     let nearestChest: ActiveChest | null = null;
     let bestChestDist = 2.85;
     for (const c of this.chests) {
@@ -1300,6 +1911,9 @@ export class GameEngine {
       }
     }
 
+    if (nearestObj && bestObjDist <= bestChestDist && bestObjDist <= bestPedDist) {
+      return this.interactObjectiveNode(nearestObj);
+    }
     if (nearestChest && bestChestDist <= bestPedDist && bestChestDist <= bestShrineDist) {
       this.openChest(nearestChest);
       return true;
@@ -1483,11 +2097,25 @@ export class GameEngine {
   }
 
   public triggerNextWave(): boolean {
-    if (this.screen !== 'playing' || this.waveRewardState === 'none' || this.portalActive) {
+    if (
+      this.screen !== 'playing' ||
+      this.waveRewardState === 'none' ||
+      this.waveRewardState === 'objective' ||
+      this.portalActive
+    ) {
+      return false;
+    }
+    if (this.hasIncompleteObjective()) {
+      this.setBanner(
+        `COMPLETE ${this.objectiveTitle?.toUpperCase() ?? 'THE MAP OBJECTIVE'} FIRST!`,
+        1.8
+      );
       return false;
     }
     const nextIsBoss = this.wave >= MAPS[this.mapId].waves;
     this.clearRewardProps();
+    this.clearObjectiveNodes();
+    this.objectiveTitle = null;
     this.waveRewardState = 'none';
     this.pedestalClaimed = false;
     this.chestOpened = false;
@@ -1580,11 +2208,14 @@ export class GameEngine {
       }
     }
 
-    // Animate Next Wave Rune & auto-start when stepping onto it after claiming both pedestal + chest
+    // Animate Objective Nodes & Guardian Spirit Lantern
+    this.updateObjectiveNodes(dt);
+
+    // Animate Next Wave Rune & auto-start when stepping onto it after claiming pedestal + chest + objective
     if (this.nextWaveRune) {
       this.nextWaveRune.mesh.rotation.y += dt * 1.2;
       const dist = Math.hypot(this.playerX - this.nextWaveRune.x, this.playerZ - this.nextWaveRune.z);
-      if (dist <= 1.35 && this.pedestalClaimed && this.chestOpened) {
+      if (dist <= 1.35 && this.pedestalClaimed && this.chestOpened && !this.hasIncompleteObjective()) {
         this.triggerNextWave();
         return;
       }
@@ -1592,7 +2223,55 @@ export class GameEngine {
 
     // Walk into energized North Portal to warp to next map!
     if (this.portalActive && Math.hypot(this.playerX - PORTAL_PAD_X, this.playerZ - PORTAL_PAD_Z) <= 2.25) {
+      if (this.mapId === 2 && !this.hasExitKey) {
+        return;
+      }
+      if (this.mapId === 4 && this.hasIncompleteObjective()) {
+        return;
+      }
       this.beginPortalWarp();
+    }
+  }
+
+  private updateObjectiveNodes(dt: number): void {
+    const t = this.clock.elapsedTime;
+    for (const node of this.objectiveNodes) {
+      if (node.completed) continue;
+      node.mesh.rotation.y += dt * 1.35;
+      if (node.kind === 'ritual_step' || node.kind === 'corpse' || node.kind === 'limbo_puzzle') {
+        node.mesh.position.y = Math.sin(t * 2.8 + node.id) * 0.08;
+      }
+    }
+
+    if (this.guardianLantern.active) {
+      this.guardianLantern.life -= dt;
+      if (this.guardianLantern.mesh) {
+        this.guardianLantern.mesh.rotation.y += dt * 2.6;
+        this.guardianLantern.mesh.position.y = Math.sin(t * 4) * 0.12;
+      }
+      for (const e of this.enemies) {
+        if (e.state === 'ko') continue;
+        if (
+          e.kind === 'cult_spirit' ||
+          e.kind === 'angered_spirit' ||
+          e.kind === 'vengeful_spirit' ||
+          e.kind === 'evil_spirit' ||
+          e.kind === 'bitter_spirit'
+        ) {
+          if (Math.hypot(e.x - this.guardianLantern.x, e.z - this.guardianLantern.z) <= 5.5) {
+            e.hp = Math.min(e.maxHp, e.hp + dt * 12);
+          }
+        }
+      }
+      if (this.guardianLantern.life <= 0) {
+        if (this.guardianLantern.mesh) {
+          this.scene.remove(this.guardianLantern.mesh);
+          this.guardianLantern.mesh = null;
+        }
+        this.guardianLantern.active = false;
+        const g = this.enemies.find((e) => e.kind === 'boss_guardian' && e.state !== 'ko');
+        if (g?.rig.specialPart) g.rig.specialPart.visible = true;
+      }
     }
   }
 
@@ -1678,6 +2357,7 @@ export class GameEngine {
     this.screen = 'title';
     this.waveRewardState = 'none';
     this.portalActive = false;
+    this.objectiveTitle = null;
     this.warpFlashOverlay.style.opacity = '0';
     this.playerX = 0;
     this.playerZ = 0;
@@ -1688,23 +2368,27 @@ export class GameEngine {
     this.playerRig.setBansheeShieldActive(false);
     this.playerRig.setOrbitalCount(0);
     this.playerRig.boostAura.visible = false;
+    this.playerRig.parryRing.visible = false;
     this.spawnTitleShowcaseActors();
     this.syncBodyState();
     this.emitHud();
   }
 
-  public startNewRun(): void {
+  public startNewRun(startMapId: MapId = 1): void {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     this.keys.clear();
     this.clearDynamicEntities();
-    this.loadMap(1);
 
     // Full Run Reset! Only customization & bestScore persist
     this.ownedWeapons = ['sword'];
     this.wearableId = null;
     this.activeUpgrades = {};
+    this.violencePoints = 0;
+    this.weaponParts = 0;
+    this.soulShards = 0;
+    this.saunfrdvUnlocked = startMapId >= 4;
     this.rushStacks = 0;
     this.rushTimer = 0;
     this.bansheeReady = false;
@@ -1727,10 +2411,12 @@ export class GameEngine {
     this.portalWarpTimer = 0;
     this.warpFlashOverlay.style.opacity = '0';
 
+    this.loadMap(startMapId);
+
     const stats = this.currentStats();
     this.screen = 'playing';
     this.playerX = 0;
-    this.playerZ = 0;
+    this.playerZ = startMapId === 2 ? 12.5 : startMapId === 4 ? 7.5 : 0;
     this.playerVx = 0;
     this.playerVz = 0;
     this.playerFacing = 0;
@@ -1747,9 +2433,10 @@ export class GameEngine {
     this.playerRig.setOrbitalCount(0);
     this.playerRig.setWearable(null);
     this.playerRig.setBansheeShieldActive(false);
+    this.playerRig.parryRing.visible = false;
 
-    this.weaponId = 'sword';
-    this.playerRig.setWeapon('sword');
+    this.weaponId = this.saunfrdvUnlocked ? 'saunfrdv' : 'sword';
+    this.playerRig.setWeapon(this.weaponId);
     this.primaryCooldown = 0;
     this.secondaryCooldown = 0;
     this.attackPhase = 'idle';
@@ -1757,6 +2444,8 @@ export class GameEngine {
     this.attackCount = 0;
     this.gauntletComboStep = 0;
     this.blockTimer = 0;
+    this.parryWindowTimer = 0;
+    this.parryCooldown = 0;
     this.dashTimer = 0;
     this.dashCharges = stats.maxDashCharges;
     this.dashRechargeTimer = 0;
@@ -1767,12 +2456,11 @@ export class GameEngine {
     this.bufferedSecondary = 0;
     this.bufferedDash = 0;
 
+    const mapSpec = MAPS[startMapId];
     this.wave = 1;
-    this.isBossWave = false;
-    this.wavePlan = buildWavePlan(1, 1);
+    this.wavePlan = buildWavePlan(startMapId, 1);
     this.waveSpawned = 0;
     this.waveKills = 0;
-    this.spawnTimer = 0.25;
     this.score = 0;
     this.kills = 0;
     this.noHitKills = 0;
@@ -1782,11 +2470,18 @@ export class GameEngine {
     this.hitstopTimer = 0;
     this.cameraTrauma = 0;
 
-    this.setBanner('MAP 1: THE ASTRAL RIFT · WAVE 1/5', 2.4);
-    soundEngine.playWaveStart();
+    if (mapSpec.isBossOnly) {
+      this.isBossWave = true;
+      this.startBossEncounter();
+    } else {
+      this.isBossWave = false;
+      this.spawnTimer = 0.25;
+      this.setBanner(`MAP ${startMapId}: ${mapSpec.name.toUpperCase()} · WAVE 1/${mapSpec.waves}`, 2.4);
+      soundEngine.playWaveStart();
+    }
 
-    this.camPos.set(0, 15.5, 13.8);
-    this.camLook.set(0, 0.7, 0);
+    this.camPos.set(this.playerX, 15.5, this.playerZ + 13.8);
+    this.camLook.set(this.playerX, 0.7, this.playerZ);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
 
@@ -1833,7 +2528,21 @@ export class GameEngine {
     for (const v of this.slashVfxs) this.scene.remove(v.mesh);
     this.slashVfxs.length = 0;
 
+    for (const decal of this.bloodDecals) {
+      this.scene.remove(decal);
+      decal.geometry.dispose();
+      (decal.material as THREE.Material).dispose();
+    }
+    this.bloodDecals.length = 0;
+
     this.clearRewardProps();
+    this.clearObjectiveNodes();
+    if (this.guardianLantern.mesh) {
+      this.scene.remove(this.guardianLantern.mesh);
+      this.guardianLantern.mesh = null;
+    }
+    this.guardianLantern.active = false;
+    this.guardianLantern.life = 0;
     this.hideAllCombatDom();
 
     for (const p of this.projectiles) {
@@ -1901,6 +2610,21 @@ export class GameEngine {
     if (this.arena.lavaPlane) {
       const mat = this.arena.lavaPlane.material as THREE.MeshStandardMaterial;
       mat.emissiveIntensity = (this.mapId === 4 ? 0.68 : 0.96) + Math.sin(t * 2.8) * 0.18;
+    }
+    for (let i = 0; i < this.arena.swayChains.length; i++) {
+      const chain = this.arena.swayChains[i];
+      chain.rotation.z = Math.sin(t * 1.45 + i * 1.1) * 0.085;
+      chain.rotation.x = Math.cos(t * 1.15 + i * 0.8) * 0.045;
+    }
+    for (let i = 0; i < this.arena.dynamicFlames.length; i++) {
+      const flame = this.arena.dynamicFlames[i];
+      flame.rotation.y += dt * 4.2;
+      const sy = 0.78 + Math.sin(t * 12 + i * 1.7) * 0.28;
+      const sx = 0.88 + Math.cos(t * 9 + i) * 0.14;
+      flame.scale.set(sx, sy, sx);
+    }
+    for (let i = 0; i < this.arena.darkEyes.length; i++) {
+      this.arena.darkEyes[i].visible = Math.sin(t * 0.95 + Math.floor(i / 2) * 2.1) > -0.9;
     }
 
     if (this.screen === 'title') {
@@ -2147,6 +2871,56 @@ export class GameEngine {
     this.secondaryCooldown = Math.max(0, this.secondaryCooldown - dt * rateMult);
     this.playerInvulnTimer = Math.max(0, this.playerInvulnTimer - dt);
     this.blockTimer = Math.max(0, this.blockTimer - dt);
+    this.parryWindowTimer = Math.max(0, this.parryWindowTimer - dt);
+    this.parryCooldown = Math.max(0, this.parryCooldown - dt);
+    this.playerRig.parryRing.visible = this.parryWindowTimer > 0;
+    if (this.parryWindowTimer > 0) {
+      this.playerRig.parryRing.rotation.z += dt * 6.5;
+    }
+
+    if (this.mapId === 4) {
+      this.conduitCooldowns[0] = Math.max(0, this.conduitCooldowns[0] - dt);
+      this.conduitCooldowns[1] = Math.max(0, this.conduitCooldowns[1] - dt);
+      if (this.curseActive) {
+        for (let idx = 0; idx < TREACHERY_PILLAR_POSITIONS.length; idx++) {
+          if (this.icePillarDestroyed[idx]) continue;
+          const p = TREACHERY_PILLAR_POSITIONS[idx];
+          if (Math.hypot(this.playerX - p.x, this.playerZ - p.z) <= 1.65) {
+            this.curseActive = false;
+            this.icePillarDestroyed[idx] = true;
+            if (this.arena.icePillars?.[idx]) this.arena.icePillars[idx].visible = false;
+            soundEngine.playIceShatter();
+            this.spawnParticles(p.x, 1.4, p.z, 22, 0x67e8f9, 8.5);
+            this.setBanner("ICE PILLAR SHATTERED · BETRAYER'S MARK CLEANSED!", 2.0);
+            break;
+          }
+        }
+        if (this.curseActive) {
+          this.curseTickTimer -= dt;
+          if (this.curseTickTimer <= 0) {
+            this.curseTickTimer = 1.2;
+            this.hurtPlayer(8, this.playerX, this.playerZ, 'true', undefined, true);
+          }
+        }
+      }
+    }
+
+    if (this.mapId === 5 && this.satanPart === 5) {
+      this.abyssRingRadius = Math.max(10.5, this.abyssRingRadius - dt * 0.45);
+      if (this.arena.abyssRing) {
+        this.arena.abyssRing.visible = true;
+        this.arena.abyssRing.scale.setScalar(this.abyssRingRadius / 14.0);
+      }
+      this.violencePoints = Math.min(100, this.violencePoints + dt * 5);
+      if (Math.hypot(this.playerX, this.playerZ) > this.abyssRingRadius) {
+        this.curseTickTimer -= dt;
+        if (this.curseTickTimer <= 0) {
+          this.curseTickTimer = 0.65;
+          this.hurtPlayer(10, 0, 0, 'magic', undefined, true);
+        }
+      }
+    }
+
     this.bufferedPrimary = Math.max(0, this.bufferedPrimary - dt);
     this.bufferedSecondary = Math.max(0, this.bufferedSecondary - dt);
     this.bufferedDash = Math.max(0, this.bufferedDash - dt);
@@ -2216,16 +2990,17 @@ export class GameEngine {
       this.playerVz = this.dashDirZ * PLAYER_DASH_SPEED;
     } else {
       const blockMult = this.blockTimer > 0 ? 0.55 : 1.0;
-      const snapV = computeSnapVelocity(
-        moveX,
-        moveZ,
-        this.playerVx,
-        this.playerVz,
-        stats.moveSpeed * speedBoostMult * blockMult,
-        dt
-      );
-      this.playerVx = snapV.x;
-      this.playerVz = snapV.z;
+      const maxSpd = stats.moveSpeed * speedBoostMult * blockMult;
+      if (this.mapId === 4 && isOnBlackIce(this.playerX, this.playerZ)) {
+        const dir = normalize2D(moveX, moveZ);
+        const alpha = Math.min(1, dt * 2.2);
+        this.playerVx += (dir.x * maxSpd - this.playerVx) * alpha;
+        this.playerVz += (dir.z * maxSpd - this.playerVz) * alpha;
+      } else {
+        const snapV = computeSnapVelocity(moveX, moveZ, this.playerVx, this.playerVz, maxSpd, dt);
+        this.playerVx = snapV.x;
+        this.playerVz = snapV.z;
+      }
     }
 
     this.playerX += this.playerVx * dt;
@@ -2233,6 +3008,22 @@ export class GameEngine {
     const clamped = clampToArena({ x: this.playerX, z: this.playerZ }, PLAYER_RADIUS);
     this.playerX = clamped.x;
     this.playerZ = clamped.z;
+    if (this.mapId === 2) {
+      const wallResolved = resolveCircleWallCollisions(
+        { x: this.playerX, z: this.playerZ },
+        PLAYER_RADIUS,
+        LIMBO_WALLS,
+        this.limboUnlockedGates
+      );
+      this.playerX = wallResolved.x;
+      this.playerZ = wallResolved.z;
+    } else if (this.mapId === 4 && this.arena.satanIcePrison?.visible) {
+      const dPrison = Math.hypot(this.playerX, this.playerZ);
+      if (dPrison < 2.25 && dPrison > 0.01) {
+        this.playerX = (this.playerX / dPrison) * 2.25;
+        this.playerZ = (this.playerZ / dPrison) * 2.25;
+      }
+    }
 
     if (Math.hypot(this.touchAimX, this.touchAimZ) > 0.25) {
       this.playerFacing = Math.atan2(this.touchAimX, this.touchAimZ);
@@ -2257,30 +3048,50 @@ export class GameEngine {
     }
 
     const speed = Math.hypot(this.playerVx, this.playerVz);
-    this.playerWalkCycle += speed * dt * 1.4;
+    this.playerWalkCycle += speed * dt * 1.45;
     this.playerSquashY = THREE.MathUtils.damp(this.playerSquashY, 1, 14, dt);
+    this.playerRecoilZ = THREE.MathUtils.damp(this.playerRecoilZ, 0, 14, dt);
 
     this.playerRig.root.position.set(this.playerX, 0, this.playerZ);
     this.playerRig.root.rotation.y = this.playerFacing;
     const invSquash = 1 / Math.sqrt(Math.max(0.5, this.playerSquashY));
     this.playerRig.bodyGroup.scale.set(invSquash, this.playerSquashY, invSquash);
 
+    const idleBreath = Math.sin(this.clock.elapsedTime * 2.8) * 0.024;
+    const strideBob = speed > 0.4 ? Math.abs(Math.sin(this.playerWalkCycle)) * 0.055 : idleBreath;
+    this.playerRig.upperBody.position.y = 0.56 + strideBob;
+    this.playerRig.upperBody.position.z = this.playerRecoilZ;
+    this.playerRig.upperBody.rotation.x =
+      this.dashTimer > 0 ? 0.36 : speed > 0.4 ? Math.min(0.18, speed * 0.014) : 0;
+
+    this.playerRig.cloakTail.rotation.x =
+      0.16 + Math.min(0.45, speed * 0.03) + Math.sin(this.clock.elapsedTime * 6 + this.playerWalkCycle) * 0.06;
+
     if (speed > 0.4) {
-      this.playerRig.leftLeg.rotation.x = Math.sin(this.playerWalkCycle) * 0.55;
-      this.playerRig.rightLeg.rotation.x = -Math.sin(this.playerWalkCycle) * 0.55;
+      this.playerRig.leftLeg.rotation.x = Math.sin(this.playerWalkCycle) * 0.62;
+      this.playerRig.rightLeg.rotation.x = -Math.sin(this.playerWalkCycle) * 0.62;
     } else {
       this.playerRig.leftLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.leftLeg.rotation.x, 0, 12, dt);
       this.playerRig.rightLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.rightLeg.rotation.x, 0, 12, dt);
     }
 
+    const swingDir = this.attackCount % 2 === 0 ? 1 : -1;
     this.playerRig.blockShield.visible = this.blockTimer > 0;
     if (this.blockTimer > 0) {
+      this.playerRig.upperBody.rotation.y = THREE.MathUtils.damp(this.playerRig.upperBody.rotation.y, -0.22, 16, dt);
+      this.playerRig.headGroup.rotation.y = THREE.MathUtils.damp(this.playerRig.headGroup.rotation.y, 0.22, 16, dt);
       this.playerRig.rightArm.rotation.set(-1.1, 0.7, 0);
       this.playerRig.leftArm.rotation.set(-1.1, -0.5, 0);
     } else if (this.attackPhase === 'windup') {
-      this.playerRig.rightArm.rotation.set(-1.45, -0.6, 0);
+      this.playerRig.upperBody.rotation.y = THREE.MathUtils.damp(this.playerRig.upperBody.rotation.y, -0.36 * swingDir, 18, dt);
+      this.playerRig.headGroup.rotation.y = THREE.MathUtils.damp(this.playerRig.headGroup.rotation.y, 0.36 * swingDir, 18, dt);
+      this.playerRig.rightArm.rotation.set(-1.45, -0.65 * swingDir, 0.25 * swingDir);
+      this.playerRig.leftArm.rotation.set(0.35, 0.2 * swingDir, 0);
     } else if (this.attackPhase === 'active') {
-      this.playerRig.rightArm.rotation.set(-0.35, this.attackIsSecondary ? 0.1 : 0.9, 0);
+      this.playerRig.upperBody.rotation.y = THREE.MathUtils.damp(this.playerRig.upperBody.rotation.y, 0.44 * swingDir, 22, dt);
+      this.playerRig.headGroup.rotation.y = THREE.MathUtils.damp(this.playerRig.headGroup.rotation.y, -0.44 * swingDir, 22, dt);
+      this.playerRig.rightArm.rotation.set(-0.35, this.attackIsSecondary ? 0.1 : 0.92 * swingDir, -0.2 * swingDir);
+      this.playerRig.leftArm.rotation.set(-0.45, -0.25 * swingDir, 0);
     } else {
       const isRangedHold =
         this.weaponId === 'pistol' ||
@@ -2290,22 +3101,42 @@ export class GameEngine {
         this.weaponId === 'flamethrower' ||
         this.weaponId === 'railgun' ||
         this.weaponId === 'minigun' ||
-        this.weaponId === 'starfire_bow';
+        this.weaponId === 'starfire_bow' ||
+        this.weaponId === 'saunfrdv';
       const defaultPitch = isRangedHold ? -1.35 : -0.35;
-      this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.x, defaultPitch, 16, dt);
+      const runSwing = speed > 0.4 ? Math.sin(this.playerWalkCycle) * 0.35 : 0;
+      this.playerRig.upperBody.rotation.y = THREE.MathUtils.damp(this.playerRig.upperBody.rotation.y, 0, 14, dt);
+      this.playerRig.headGroup.rotation.y = THREE.MathUtils.damp(this.playerRig.headGroup.rotation.y, 0, 14, dt);
+      this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.rightArm.rotation.x,
+        defaultPitch - runSwing * (isRangedHold ? 0.1 : 0.5),
+        16,
+        dt
+      );
       this.playerRig.rightArm.rotation.y = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.y, 0, 16, dt);
-      this.playerRig.leftArm.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArm.rotation.x, -0.2, 14, dt);
+      this.playerRig.rightArm.rotation.z = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.z, 0, 16, dt);
+      this.playerRig.leftArm.rotation.x = THREE.MathUtils.damp(
+        this.playerRig.leftArm.rotation.x,
+        (isRangedHold ? -0.9 : -0.2) + runSwing,
+        14,
+        dt
+      );
     }
 
     this.playerAimLine.visible =
       (this.weaponId === 'sniper' ||
         this.weaponId === 'crossbow' ||
         this.weaponId === 'railgun' ||
-        this.weaponId === 'starfire_bow') &&
+        this.weaponId === 'starfire_bow' ||
+        this.weaponId === 'saunfrdv') &&
       this.screen === 'playing';
   }
 
   private startPlayerAttack(isSecondary: boolean): void {
+    if (this.weaponId === 'saunfrdv' && isSecondary && !this.satanKneeling && this.violencePoints < 25) {
+      this.setBanner('NEED 25 VP FOR SAUNFRDV OVERCHARGE!', 1.2);
+      return;
+    }
     const spec = WEAPONS[this.weaponId];
     const move = isSecondary ? spec.secondary : spec.primary;
     const stats = this.currentStats();
@@ -2457,6 +3288,7 @@ export class GameEngine {
       const a = this.playerFacing + angleOffset;
       const dx = Math.sin(a);
       const dz = Math.cos(a);
+      this.playerRecoilZ = Math.max(this.playerRecoilZ - 0.1, -0.22);
       this.spawnProjectile({
         fromPlayer: true,
         kind,
@@ -2725,6 +3557,31 @@ export class GameEngine {
       } else {
         this.triggerAoeExplosion(this.playerX, this.playerZ, 5.6, dmg, 0x4ade80, true, 'magic');
       }
+    } else if (this.weaponId === 'saunfrdv') {
+      if (!this.attackIsSecondary) {
+        spawnShot('saunfrdv_shot', 0, 38, 0.72, true, 0xfacc15, false, dmg, 'true');
+        for (let t = 1; t <= twinRank; t++) {
+          spawnShot('saunfrdv_shot', t * 0.14, 38, 0.7, true, 0xfacc15, false, dmg, 'true');
+          spawnShot('saunfrdv_shot', -t * 0.14, 38, 0.7, true, 0xfacc15, false, dmg, 'true');
+        }
+      } else {
+        if (!this.satanKneeling) {
+          this.violencePoints = Math.max(0, this.violencePoints - 25);
+        }
+        this.triggerAoeExplosion(
+          this.playerX + fx * 2.8,
+          this.playerZ + fz * 2.8,
+          4.4,
+          Math.round(dmg * 0.75),
+          0xf43f5e,
+          false,
+          'true'
+        );
+        for (const off of [-0.14, 0, 0.14]) {
+          spawnShot('saunfrdv_shot', off, 44, 0.85, true, 0xf43f5e, false, dmg, 'true');
+        }
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.35);
+      }
     }
   }
 
@@ -2858,6 +3715,25 @@ export class GameEngine {
     bypassArmor: boolean,
     damageType: DamageType = 'physical'
   ): void {
+    if (enemy.disguised) {
+      enemy.disguised = false;
+      enemy.rig.setCamouflageVisible?.(false);
+      this.spawnParticles(enemy.x, 1.0, enemy.z, 12, 0xef4444, 6);
+    }
+
+    if (enemy.kind === 'boss_satan') {
+      if (this.satanPart === 3 && this.enemies.some((a) => a.kind === 'anchor_lord' && a.state !== 'ko')) {
+        this.spawnDamagePopup(enemy.x, 2.8, enemy.z, 'SLAY ANCHOR LORDS!', { color: '#ef4444', fontSize: 14 });
+        this.spawnParticles(enemy.x, 2.0, enemy.z, 6, 0xef4444, 5);
+        return;
+      }
+      if (this.satanPart === 4 && this.satanAltarsLit.filter(Boolean).length < 4) {
+        this.spawnDamagePopup(enemy.x, 2.8, enemy.z, 'LIGHT 4 ALTARS [E]!', { color: '#a855f7', fontSize: 14 });
+        this.spawnParticles(enemy.x, 2.0, enemy.z, 6, 0xa855f7, 5);
+        return;
+      }
+    }
+
     const elemRank = this.activeUpgrades.w_elemental ?? 0;
     const pierceRank = this.activeUpgrades.w_pierce ?? 0;
     const result = computeEnemyDamage({
@@ -2875,7 +3751,50 @@ export class GameEngine {
       magicAmpRank: elemRank,
     });
 
+    if (enemy.kind === 'boss_dragon' && enemy.coreExposedTimer <= 0) {
+      result.damage = Math.max(2, Math.round(result.damage * 0.15));
+      result.isArmored = true;
+      result.isWeakPoint = false;
+    } else if (enemy.kind === 'boss_satan') {
+      if (this.satanPart === 1 && this.satanStaggerTimer <= 0 && damageType !== 'true' && !bypassArmor) {
+        result.damage = Math.max(4, Math.round(result.damage * 0.35));
+        result.isArmored = true;
+      } else if (this.satanPart === 2 && damageType !== 'true') {
+        result.damage = Math.max(5, Math.round(result.damage * 0.42));
+        result.isArmored = true;
+      }
+    }
+
+    if (enemy.kind === 'boss_cain' && this.cainMarkDimTimer <= 0 && baseDamage >= 12) {
+      const refl = Math.max(4, Math.round(result.damage * 0.25));
+      this.playerHp = Math.max(1, this.playerHp - refl);
+      this.spawnDamagePopup(this.playerX, 2.2, this.playerZ, `MARK -${refl}`, {
+        color: '#ef4444',
+        fontSize: 13,
+      });
+    }
+
+    const prevSatanPart = this.satanPart;
     enemy.hp -= result.damage;
+
+    if (enemy.kind === 'boss_satan') {
+      if (prevSatanPart < 3 && enemy.hp <= enemy.maxHp * 0.6) {
+        enemy.hp = Math.max(1, Math.round(enemy.maxHp * 0.59));
+        this.transitionSatanPart(enemy, 3);
+      } else if (prevSatanPart === 1 && getSatanPartForHp(enemy.hp, enemy.maxHp) === 2) {
+        this.transitionSatanPart(enemy, 2);
+      } else if (this.satanPart === 5 && enemy.hp <= 0) {
+        const isSaunfrdvFinish = damageType === 'true' || this.weaponId === 'saunfrdv';
+        if (!isSaunfrdvFinish) {
+          enemy.hp = 1;
+          if (!this.satanKneeling) {
+            this.satanKneeling = true;
+            this.setBanner('SATAN KNEELS AT 1 HP! FINISH WITH SAUNFRDV [4]!', 3.2);
+          }
+        }
+      }
+    }
+
     enemy.recentHitTimer = ENEMY_HEALTHBAR_VISIBLE_SECONDS;
     enemy.lastHitWasWeakPoint = result.isWeakPoint;
     enemy.hitFlashTimer = 0.07;
@@ -2889,14 +3808,17 @@ export class GameEngine {
       ? '#94a3b8'
       : result.damageType === 'magic'
       ? '#38bdf8'
-      : result.damageType === 'hybrid'
+      : result.damageType === 'hybrid' || result.damageType === 'true'
       ? '#fde047'
       : '#fb923c';
-    const popupText = result.isWeakPoint
-      ? `${result.damage}!`
-      : result.isArmored
-      ? `⛨${result.damage}`
-      : `${result.damage}`;
+    const popupText =
+      enemy.kind === 'boss_dragon' && enemy.coreExposedTimer <= 0
+        ? `⛨${result.damage} PARRY [F]`
+        : result.isWeakPoint
+        ? `${result.damage}!`
+        : result.isArmored
+        ? `⛨${result.damage}`
+        : `${result.damage}`;
     this.spawnDamagePopup(enemy.x, 1.85, enemy.z, popupText, {
       color: popupColor,
       fontSize: result.isWeakPoint ? 17 : result.isArmored ? 12 : 14,
@@ -2915,23 +3837,18 @@ export class GameEngine {
 
     soundEngine.playHit(result.isWeakPoint, result.isArmored);
 
+    const blood = this.getEnemyBloodColors(enemy.kind);
     if (result.isWeakPoint) {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
       this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.28);
-      this.spawnParticles(enemy.x, 1.1, enemy.z, 16, 0xff8c00, 8);
+      this.spawnParticles(enemy.x, 1.1, enemy.z, 10, 0xff8c00, 8);
+      this.spawnBloodSplash(enemy.x, enemy.z, originX, originZ, 12, blood.burstColor, blood.decalColor);
     } else if (result.isArmored) {
-      this.spawnParticles(enemy.x, 1.0, enemy.z, 6, 0x94a3b8, 5.5);
+      this.spawnParticles(enemy.x, 1.0, enemy.z, 8, 0x94a3b8, 5.5);
     } else {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.024);
       this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.14);
-      this.spawnParticles(
-        enemy.x,
-        0.9,
-        enemy.z,
-        10,
-        applyVenom ? 0x4ade80 : result.damageType === 'magic' ? 0x38bdf8 : 0xef4444,
-        6
-      );
+      this.spawnBloodSplash(enemy.x, enemy.z, originX, originZ, 9, blood.burstColor, blood.decalColor);
     }
 
     if (enemy.hp <= 0 && enemy.state !== 'ko') {
@@ -2992,12 +3909,35 @@ export class GameEngine {
     this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.25);
     soundEngine.playKill();
-    this.spawnParticles(enemy.x, 0.9, enemy.z, spec.isBoss ? 42 : 18, spec.hasWeakPoint ? 0xf97316 : 0xdc2626, 8);
+    const koBlood = this.getEnemyBloodColors(enemy.kind);
+    this.spawnBloodSplash(
+      enemy.x,
+      enemy.z,
+      this.playerX,
+      this.playerZ,
+      spec.isBoss ? 28 : 16,
+      koBlood.burstColor,
+      koBlood.decalColor
+    );
 
-    // Super rare Potions & Temp Boost crystals (NO gold, NO weapon drops!)
-    const drops = rollEnemyDrops(enemy.kind, Math.random);
+    // Super rare Potions, Temp Boost crystals, Map 3 Weapon Parts, Map 4 Soul Shards
+    this.violencePoints = Math.min(100, this.violencePoints + (spec.isBoss ? 50 : 12));
+    const drops = rollEnemyDrops(enemy.kind, Math.random, this.mapId);
     if (drops.extraPickup) {
       this.spawnWorldPickup(drops.extraPickup, enemy.x, enemy.z);
+    }
+
+    if (enemy.kind === 'anchor_lord') {
+      const anchorsLeft = this.enemies.filter(
+        (other) => other.id !== enemy.id && other.kind === 'anchor_lord' && other.state !== 'ko'
+      ).length;
+      if (anchorsLeft === 0) {
+        const satan = this.enemies.find((other) => other.kind === 'boss_satan' && other.state !== 'ko');
+        if (satan) {
+          satan.hp = Math.min(satan.hp, Math.round(satan.maxHp * 0.39));
+          this.transitionSatanPart(satan, 4);
+        }
+      }
     }
 
     if (spec.isBoss) {
@@ -3009,18 +3949,55 @@ export class GameEngine {
 
   private handleBossDefeated(): void {
     this.isBossWave = false;
+    if (this.guardianLantern.mesh) {
+      this.scene.remove(this.guardianLantern.mesh);
+      this.guardianLantern.mesh = null;
+    }
+    this.guardianLantern.active = false;
+    this.curseActive = false;
+
     if (this.mapId === 5) {
       this.screen = 'victory';
       soundEngine.playVictory();
       this.setBanner('SATAN DEFEATED · HELL VANQUISHED!', 4.0);
       this.syncBodyState();
     } else {
-      // Physical Transition: Free Potion Chest + Character Evolution Shrines + Energized North Portal!
+      // Physical Transition: Free Potion Chest + Character Evolution Shrines + North Portal
       this.clearRewardProps();
       this.shrineClaimed = false;
       this.chestOpened = false;
-      this.setPortalVisualActive(true);
       this.waveRewardState = 'portal_open';
+
+      if (this.mapId === 2) {
+        this.spawnWorldPickup('exit_key', 0, -4.5);
+        this.setPortalVisualActive(true);
+      } else if (this.mapId === 3) {
+        this.saunfrdvUnlocked = true;
+        this.equipWeapon('saunfrdv');
+        this.setPortalVisualActive(true);
+      } else if (this.mapId === 4) {
+        this.setPortalVisualActive(false);
+        this.objectiveTitle = "Shatter Satan's Ice Prison";
+        this.ritualProgress = 0;
+        this.ritualRequired = 1;
+        const prisonNodeMesh = createRitualNodeMesh(0x38bdf8, false);
+        prisonNodeMesh.position.set(0, 0, 0);
+        this.scene.add(prisonNodeMesh);
+        this.objectiveNodes.push({
+          id: this.nextEntityId++,
+          kind: 'ice_prison',
+          x: 0,
+          z: 0,
+          title: "Satan's Cosmic Ice Prison",
+          subtitle: 'Interact [E] or shoot with SaunFRDV [4] to shatter',
+          actionLabel: '[E] Shatter Prison',
+          accentHex: '#38bdf8',
+          completed: false,
+          mesh: prisonNodeMesh,
+        });
+      } else {
+        this.setPortalVisualActive(true);
+      }
 
       const shrineChoices = generateBossShrineChoices(this.activeUpgrades);
       const sxOffsets =
@@ -3046,9 +4023,17 @@ export class GameEngine {
         });
       }
 
-      this.spawnWorldChest(0, 1.8);
+      this.spawnWorldChest(0, 2.6);
       soundEngine.playVictory();
-      this.setBanner(`MAP ${this.mapId} CLEARED · CLAIM A SHRINE & ENTER THE NORTH PORTAL!`, 4.0);
+      if (this.mapId === 2) {
+        this.setBanner('THE GUARDIAN SLAIN · COLLECT EXIT KEY & SHRINE FOR VIOLENCE!', 4.0);
+      } else if (this.mapId === 3) {
+        this.setBanner('THE DRAGON SLAIN · SAUNFRDV RELIC UNLOCKED & EQUIPPED ([4])!', 4.2);
+      } else if (this.mapId === 4) {
+        this.setBanner("CAIN DEFEATED · SHATTER SATAN'S ICE PRISON AT CENTER!", 4.2);
+      } else {
+        this.setBanner(`MAP ${this.mapId} CLEARED · CLAIM A SHRINE & ENTER THE NORTH PORTAL!`, 4.0);
+      }
     }
   }
 
@@ -3082,6 +4067,9 @@ export class GameEngine {
       boost_speed: 0x38bdf8,
       boost_rage: 0xf97316,
       boost_shield: 0xa855f7,
+      weapon_part: 0xf97316,
+      soul_shard: 0x67e8f9,
+      exit_key: 0xfacc15,
     };
     const accent = mapColor[kind];
     const propMesh = createPickupPropMesh(kind);
@@ -3110,7 +4098,7 @@ export class GameEngine {
       vz: vel?.vz ?? 0,
       vy: vel?.vy ?? 0,
       y: vel ? 0.45 : 0,
-      life: 26,
+      life: kind === 'exit_key' ? 120 : 26,
       group,
       propMesh,
       ringMesh,
@@ -3181,6 +4169,24 @@ export class GameEngine {
         soundEngine.playHeal();
         this.setBanner('SATCHEL FULL · SIPPED BONUS HEAL OVER TIME', 1.4);
       }
+    } else if (p.kind === 'weapon_part') {
+      this.weaponParts += 1;
+      this.violencePoints = Math.min(100, this.violencePoints + 15);
+      soundEngine.playPickup();
+      this.spawnParticles(this.playerX, 1.0, this.playerZ, 12, 0xf97316, 6);
+      this.setBanner(`WEAPON FRAGMENT (+15 VP · ${this.weaponParts} PARTS)`, 1.5);
+    } else if (p.kind === 'soul_shard') {
+      this.soulShards += 1;
+      this.violencePoints = Math.min(100, this.violencePoints + 20);
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 8);
+      soundEngine.playPickup();
+      this.spawnParticles(this.playerX, 1.0, this.playerZ, 12, 0x67e8f9, 6);
+      this.setBanner('SOUL SHARD (+20 VP · +8 HP)', 1.5);
+    } else if (p.kind === 'exit_key') {
+      this.hasExitKey = true;
+      soundEngine.playUpgrade();
+      this.spawnParticles(this.playerX, 1.2, this.playerZ, 22, 0xfacc15, 8);
+      this.setBanner('EXIT KEY CLAIMED · ENTER NORTH PORTAL TO VIOLENCE!', 2.8);
     } else if (p.kind === 'boost_speed') {
       this.boostSpeedTimer = 10.0;
       soundEngine.playBoost();
@@ -3247,6 +4253,14 @@ export class GameEngine {
 
     const hpMult = spec.isBoss ? 1.0 : mapSpec.enemyHpMult;
     const maxHp = Math.round(spec.maxHp * hpMult);
+    const disguised = kind === 'tree_mimic' || kind === 'ice_mimic';
+    rig.setCamouflageVisible?.(disguised);
+    if (kind === 'boss_satan' && rig.specialPart) {
+      rig.specialPart.visible = false;
+    }
+    if (kind === 'boss_dragon' && rig.coreWeakPoint) {
+      rig.coreWeakPoint.visible = false;
+    }
 
     const enemy: ActiveEnemy = {
       id: this.nextEntityId++,
@@ -3265,6 +4279,7 @@ export class GameEngine {
       damageMult: spec.isBoss ? 1.0 : mapSpec.enemyDmgMult,
       speedMult: spec.isBoss ? 1.0 : mapSpec.enemySpeedMult,
       state: 'chase',
+      attackVariant: 'normal',
       stateTimer: 0,
       attackCooldown: spec.isBoss ? 1.0 : 0.4 + Math.random() * 0.5,
       hasToken: false,
@@ -3280,6 +4295,11 @@ export class GameEngine {
       leapStartZ: z,
       leapTargetX: x,
       leapTargetZ: z,
+      chargeDirX: 0,
+      chargeDirZ: 1,
+      chargeSpeed: 0,
+      chargeHitDone: false,
+      tongueTimer: 0,
       webLine: null,
       telegraphRing: null,
       burstShotsLeft: 0,
@@ -3287,6 +4307,7 @@ export class GameEngine {
       bossPattern: 0,
       koTimer: 0,
       squashY: 1,
+      disguised,
     };
     this.enemies.push(enemy);
     return enemy;
@@ -3337,11 +4358,62 @@ export class GameEngine {
       if (e.chillTimer > 0) e.chillTimer = Math.max(0, e.chillTimer - dt);
       if (e.coreExposedTimer > 0) e.coreExposedTimer -= dt;
       if (e.rig.coreWeakPoint) {
+        if (e.kind === 'boss_dragon') {
+          e.rig.coreWeakPoint.visible = e.coreExposedTimer > 0;
+        }
         e.rig.coreWeakPoint.rotation.y += dt * (e.coreExposedTimer > 0 ? 12 : 3);
         e.rig.coreWeakPoint.scale.setScalar(e.coreExposedTimer > 0 ? 1.45 : 1.0);
       }
       if (e.rig.wingGroup) {
-        e.rig.wingGroup.rotation.x = Math.sin(this.clock.elapsedTime * 7 + e.id) * 0.18;
+        const wingSpeed = e.kind === 'crow_flock' ? (e.state === 'charge' ? 24 : 15) : 7;
+        const wingAmp = e.kind === 'crow_flock' ? 0.55 : 0.18;
+        e.rig.wingGroup.rotation.x = Math.sin(this.clock.elapsedTime * wingSpeed + e.id) * wingAmp;
+      }
+      if (e.kind === 'plague_frog' && e.rig.specialPart) {
+        if (e.tongueTimer > 0) {
+          e.tongueTimer = Math.max(0, e.tongueTimer - dt);
+          e.rig.specialPart.visible = true;
+          const p = Math.sin((e.tongueTimer / 0.24) * Math.PI);
+          e.rig.specialPart.scale.set(1, 1, Math.max(0.25, 4.1 * p));
+        } else {
+          e.rig.specialPart.visible = false;
+        }
+      }
+
+      if (e.kind === 'boss_guardian' && e.rig.specialPart) {
+        e.rig.specialPart.visible = !this.guardianLantern.active;
+      }
+
+      if (e.kind === 'boss_cain') {
+        this.cainMarkDimTimer = Math.max(0, this.cainMarkDimTimer - dt);
+        if (e.rig.specialPart) {
+          e.rig.specialPart.visible = this.cainMarkDimTimer <= 0;
+        }
+        this.cainCurseTimer -= dt;
+        if (this.cainCurseTimer <= 0) {
+          this.cainCurseTimer = 11.0;
+          this.curseActive = true;
+          this.curseTickTimer = 1.2;
+          this.setBanner("CAIN'S BETRAYER'S MARK! TOUCH AN ICE PILLAR TO CLEANSE!", 2.5);
+        }
+      }
+
+      if (e.kind === 'boss_satan') {
+        this.satanStaggerTimer = Math.max(0, this.satanStaggerTimer - dt);
+        if (e.rig.specialPart) {
+          e.rig.specialPart.visible = this.satanPart === 3 || this.satanPart === 4;
+        }
+        if (this.satanKneeling) {
+          e.vx = 0;
+          e.vz = 0;
+          e.state = 'chase';
+          e.rig.bodyGroup.position.y = -0.55;
+          e.rig.root.position.set(e.x, 0, e.z);
+          e.rig.root.rotation.y = e.facing;
+          continue;
+        }
+        e.rig.bodyGroup.position.y =
+          this.satanPart === 2 ? 1.8 + Math.sin(this.clock.elapsedTime * 4) * 0.25 : 0;
       }
 
       e.attackCooldown = Math.max(0, e.attackCooldown - dt);
@@ -3354,6 +4426,27 @@ export class GameEngine {
       const dist = Math.hypot(dx, dz);
       const dirToPlayer = normalize2D(dx, dz);
       const desiredFacing = Math.atan2(dx, dz);
+
+      if (e.disguised) {
+        if (dist < 4.5) {
+          e.disguised = false;
+          e.rig.setCamouflageVisible?.(false);
+          this.spawnParticles(e.x, 1.0, e.z, 10, 0xef4444, 5.5);
+        } else {
+          e.vx = 0;
+          e.vz = 0;
+          e.rig.root.position.set(e.x, 0, e.z);
+          continue;
+        }
+      }
+
+      if (e.kind === 'wailing_shade' && dist <= 5.2 && e.phaseCooldown <= 0) {
+        e.phaseCooldown = 1.4;
+        this.playerVx *= 0.55;
+        this.playerVz *= 0.55;
+        this.spawnParticles(this.playerX, 0.9, this.playerZ, 6, 0x67e8f9, 4);
+      }
+
       const chillMult = e.chillTimer > 0 ? 0.6 : 1.0;
       const frozenHeartSlow =
         this.wearableId === 'frozen_heart' && dist <= 6.0 ? 0.78 : 1.0;
@@ -3387,6 +4480,32 @@ export class GameEngine {
         const turnSpeed = spec.hasWeakPoint ? 4.2 : 9.0;
         e.facing += shortestAngleDiff(e.facing, desiredFacing) * Math.min(1, turnSpeed * dt);
 
+        // Creature-specific locomotion animation
+        const tNow = this.clock.elapsedTime;
+        if (e.kind === 'plague_frog') {
+          const hop = Math.abs(Math.sin(tNow * 6.8 + e.id));
+          e.rig.bodyGroup.position.y = hop * 0.44;
+          e.rig.bodyGroup.rotation.x = Math.cos(tNow * 6.8 + e.id) * 0.2;
+        } else if (e.kind === 'crow_flock') {
+          e.rig.bodyGroup.position.y = 0.25 + Math.sin(tNow * 5.2 + e.id) * 0.16;
+          e.rig.bodyGroup.rotation.z = Math.sin(tNow * 4 + e.id) * 0.22;
+        } else if (
+          e.kind.includes('spirit') ||
+          e.kind === 'wailing_shade' ||
+          e.kind === 'spectral_banshee' ||
+          e.kind === 'wisp_lantern' ||
+          e.kind === 'wraith' ||
+          e.kind === 'void_reaper'
+        ) {
+          e.rig.bodyGroup.position.y = 0.2 + Math.sin(tNow * 3.8 + e.id) * 0.12;
+          e.rig.bodyGroup.rotation.z = Math.sin(tNow * 2.5 + e.id) * 0.08;
+        } else if (!spec.isBoss) {
+          const stride = Math.sin(tNow * Math.max(5.5, effSpeed * 1.3) + e.id);
+          e.rig.bodyGroup.position.y = Math.abs(stride) * 0.08;
+          e.rig.bodyGroup.rotation.z = stride * 0.07;
+          e.rig.bodyGroup.rotation.x = 0.08;
+        }
+
         if ((e.kind === 'wraith' || e.kind === 'void_reaper') && dist > 6.0 && dist < 14 && e.phaseCooldown <= 0) {
           this.spawnParticles(e.x, 1.0, e.z, 10, e.kind === 'void_reaper' ? 0x22c55e : 0xa855f7, 5);
           e.rig.root.visible = false;
@@ -3415,20 +4534,7 @@ export class GameEngine {
           }
           e.vx = THREE.MathUtils.damp(e.vx, mx * effSpeed, 10, dt);
           e.vz = THREE.MathUtils.damp(e.vz, mz * effSpeed, 10, dt);
-        } else if (
-          e.kind === 'skeleton' ||
-          e.kind === 'skeleton_archer' ||
-          e.kind === 'spider_spitter' ||
-          e.kind === 'cultist' ||
-          e.kind === 'imp' ||
-          e.kind === 'magma_imp' ||
-          e.kind === 'plague_archon' ||
-          e.kind === 'wisp_lantern' ||
-          e.kind === 'bog_shaman' ||
-          e.kind === 'hell_warlock' ||
-          e.kind === 'plague_alchemist' ||
-          e.kind === 'spectral_banshee'
-        ) {
+        } else if (spec.isRanged && !spec.isBoss) {
           const ideal = spec.attackRange * 0.78;
           const strafe = e.id % 2 === 0 ? 1 : -1;
           let mx = dirToPlayer.x;
@@ -3439,7 +4545,18 @@ export class GameEngine {
           }
           e.vx = THREE.MathUtils.damp(e.vx, mx * effSpeed, 12, dt);
           e.vz = THREE.MathUtils.damp(e.vz, mz * effSpeed, 12, dt);
-        } else if (e.kind === 'spider' || e.kind === 'ash_gargoyle' || e.kind === 'cinder_hound') {
+        } else if (
+          e.kind === 'spider' ||
+          e.kind === 'ash_gargoyle' ||
+          e.kind === 'cinder_hound' ||
+          e.kind === 'demon_dog' ||
+          e.kind === 'panther' ||
+          e.kind === 'wolf' ||
+          e.kind === 'wild_boar' ||
+          e.kind === 'animal_demon' ||
+          e.kind === 'frost_beast' ||
+          e.kind === 'crow_flock'
+        ) {
           const weave = Math.sin(this.clock.elapsedTime * 5 + e.id) * 0.65;
           const n = normalize2D(dirToPlayer.x - dirToPlayer.z * weave, dirToPlayer.z + dirToPlayer.x * weave);
           e.vx = THREE.MathUtils.damp(e.vx, n.x * effSpeed, 14, dt);
@@ -3463,13 +4580,28 @@ export class GameEngine {
           e.state = 'windup';
           e.stateTimer = spec.windupTime / frozenHeartSlow;
           e.facing = desiredFacing;
+          e.attackVariant = 'normal';
 
-          if (
+          const isFrogLeap = e.kind === 'plague_frog' && dist >= 2.7;
+          const isChargeKind =
+            e.kind === 'crow_flock' ||
+            e.kind === 'possessed_deer' ||
+            e.kind === 'wild_boar' ||
+            e.kind === 'oathbreaker';
+          const isLeapKind =
+            isFrogLeap ||
             e.kind === 'spider' ||
             e.kind === 'ash_gargoyle' ||
             e.kind === 'cinder_hound' ||
-            (e.kind === 'boss_hellhound' && e.bossPattern % 2 === 0)
-          ) {
+            e.kind === 'demon_dog' ||
+            e.kind === 'panther' ||
+            e.kind === 'wolf' ||
+            e.kind === 'animal_demon' ||
+            e.kind === 'frost_beast' ||
+            (e.kind === 'boss_hellhound' && e.bossPattern % 2 === 0);
+
+          if (isLeapKind) {
+            e.attackVariant = 'leap';
             e.leapStartX = e.x;
             e.leapStartZ = e.z;
             e.leapTargetX = this.playerX;
@@ -3477,27 +4609,63 @@ export class GameEngine {
             e.telegraphRing = this.createGroundTelegraphRing(
               e.leapTargetX,
               e.leapTargetZ,
-              e.kind === 'boss_hellhound' ? 3.4 : e.kind === 'cinder_hound' ? 1.8 : 1.35,
-              e.kind === 'boss_hellhound' || e.kind === 'cinder_hound' ? 0xf97316 : 0x4ade80
+              e.kind === 'boss_hellhound'
+                ? 3.8
+                : e.kind === 'cinder_hound' || e.kind === 'demon_dog'
+                ? 1.7
+                : e.kind === 'plague_frog'
+                ? 1.25
+                : 1.35,
+              e.kind === 'boss_hellhound' || e.kind === 'cinder_hound' || e.kind === 'demon_dog'
+                ? 0xf97316
+                : e.kind === 'frost_beast'
+                ? 0x38bdf8
+                : 0x84cc16
             );
-          } else if (e.kind === 'zombie_bomber') {
-            e.telegraphRing = this.createGroundTelegraphRing(e.x, e.z, 3.2, 0xa3e635);
+          } else if (e.kind === 'plague_frog') {
+            e.attackVariant = 'tongue';
+            e.telegraphRing = this.createGroundLineTelegraph(e.x, e.z, e.facing, 4.2, 0.65, 0xf43f5e);
+          } else if (isChargeKind) {
+            e.attackVariant = 'charge';
+            e.chargeDirX = Math.sin(e.facing);
+            e.chargeDirZ = Math.cos(e.facing);
+            e.chargeSpeed =
+              e.kind === 'crow_flock' ? 23.0 : e.kind === 'oathbreaker' ? 21.0 : 19.0;
+            e.chargeHitDone = false;
+            e.telegraphRing = this.createGroundLineTelegraph(
+              e.x,
+              e.z,
+              e.facing,
+              spec.attackRange,
+              e.kind === 'crow_flock' ? 0.72 : 0.92,
+              e.kind === 'oathbreaker' ? 0x38bdf8 : 0xf97316
+            );
+          } else if (e.kind === 'zombie_bomber' || e.kind === 'demon_suicider' || e.kind === 'frost_suicider') {
+            e.telegraphRing = this.createGroundTelegraphRing(
+              e.x,
+              e.z,
+              3.3,
+              e.kind === 'frost_suicider' ? 0x38bdf8 : e.kind === 'demon_suicider' ? 0xf97316 : 0xa3e635
+            );
           } else if (e.kind === 'robot_tesla') {
             e.telegraphRing = this.createGroundTelegraphRing(e.x, e.z, 4.0, 0x38bdf8);
           } else if (spec.isBoss) {
             e.telegraphRing = this.createGroundTelegraphRing(
               e.x,
               e.z,
-              Math.max(4.8, spec.radius * 2.0),
+              Math.max(5.2, spec.radius * 2.0),
               MAPS[this.mapId].accentHex
             );
-          } else if ((e.kind === 'robot_sniper' || e.kind === 'skeleton_archer') && e.rig.laserLine) {
+          } else if (
+            (e.kind === 'robot_sniper' || e.kind === 'skeleton_archer' || e.kind === 'frost_traitor') &&
+            e.rig.laserLine
+          ) {
             e.rig.laserLine.visible = true;
-          } else if (e.kind === 'skeleton' || e.kind === 'obsidian_sentinel') {
+          } else if (e.kind === 'skeleton' || e.kind === 'possessed_skeleton' || e.kind === 'obsidian_sentinel') {
             e.telegraphRing = this.createGroundTelegraphRing(
-              e.x + Math.sin(e.facing) * 3.5,
-              e.z + Math.cos(e.facing) * 3.5,
-              e.kind === 'obsidian_sentinel' ? 1.5 : 0.9,
+              e.x + Math.sin(e.facing) * 2.8,
+              e.z + Math.cos(e.facing) * 2.8,
+              e.kind === 'obsidian_sentinel' ? 1.4 : 0.9,
               e.kind === 'obsidian_sentinel' ? 0xf97316 : 0xf43f5e
             );
           }
@@ -3507,34 +4675,48 @@ export class GameEngine {
         e.vz *= Math.exp(-14 * dt);
         e.stateTimer -= dt;
         e.rig.weaponArm.rotation.x = -1.25;
+        e.rig.bodyGroup.rotation.x = e.attackVariant === 'charge' || e.attackVariant === 'leap' ? -0.25 : -0.14;
         e.rig.setHitFlash(
           Math.floor(e.stateTimer * 18) % 2 === 0,
-          e.kind === 'zombie_bomber' ? 0xa3e635 : e.kind === 'robot_tesla' ? 0x38bdf8 : 0xfbbf24
+          e.kind === 'zombie_bomber'
+            ? 0xa3e635
+            : e.kind === 'frost_suicider' || e.kind === 'robot_tesla' || e.kind === 'frost_traitor'
+            ? 0x38bdf8
+            : e.kind === 'plague_frog'
+            ? 0xf43f5e
+            : 0xfbbf24
         );
 
-        if (e.kind === 'zombie_bomber') e.squashY = 1.15 + Math.sin(e.stateTimer * 28) * 0.14;
-        if ((e.kind === 'robot_sniper' || e.kind === 'skeleton_archer') && e.stateTimer > 0.25) {
+        if (e.kind === 'zombie_bomber' || e.kind === 'demon_suicider' || e.kind === 'frost_suicider') {
+          e.squashY = 1.15 + Math.sin(e.stateTimer * 28) * 0.14;
+        }
+        if (
+          (e.kind === 'robot_sniper' || e.kind === 'skeleton_archer' || e.kind === 'frost_traitor') &&
+          e.stateTimer > 0.25
+        ) {
           e.facing += shortestAngleDiff(e.facing, desiredFacing) * Math.min(1, 3.2 * dt);
         }
 
         if (e.stateTimer <= 0) {
           e.rig.setHitFlash(false);
+          e.rig.bodyGroup.rotation.x = 0;
           if (e.telegraphRing) {
             this.scene.remove(e.telegraphRing);
             e.telegraphRing = null;
           }
-          if (
-            e.kind === 'spider' ||
-            e.kind === 'ash_gargoyle' ||
-            e.kind === 'cinder_hound' ||
-            (e.kind === 'boss_hellhound' && e.bossPattern % 2 === 0)
-          ) {
+
+          if (e.attackVariant === 'leap') {
             e.state = 'leap';
             e.stateTimer = 0.28;
             if (e.kind === 'spider') {
               e.webLine = this.createWebStrandLine(e.leapStartX, e.leapStartZ, e.leapTargetX, e.leapTargetZ);
             }
-          } else if (e.kind === 'zombie_bomber') {
+          } else if (e.attackVariant === 'charge') {
+            e.state = 'charge';
+            e.stateTimer = e.kind === 'crow_flock' ? 0.3 : 0.38;
+            e.chargeHitDone = false;
+            this.spawnParticles(e.x, 0.7, e.z, 8, e.kind === 'oathbreaker' ? 0x38bdf8 : 0xe2e8f0, 5.5);
+          } else if (e.kind === 'zombie_bomber' || e.kind === 'demon_suicider' || e.kind === 'frost_suicider') {
             this.detonateBomber(e);
             continue;
           } else {
@@ -3543,29 +4725,72 @@ export class GameEngine {
             this.executeEnemyAttack(e);
           }
         }
+      } else if (e.state === 'charge') {
+        e.stateTimer -= dt;
+        e.vx = e.chargeDirX * e.chargeSpeed;
+        e.vz = e.chargeDirZ * e.chargeSpeed;
+        e.rig.bodyGroup.rotation.x = 0.28;
+        if (e.kind === 'crow_flock') {
+          e.rig.bodyGroup.position.y = 0.45;
+          e.rig.bodyGroup.rotation.z = Math.sin(this.clock.elapsedTime * 22) * 0.25;
+        }
+        if (!e.chargeHitDone) {
+          const hitRad = PLAYER_RADIUS + spec.radius * 0.9;
+          if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= hitRad) {
+            e.chargeHitDone = true;
+            this.hurtPlayer(Math.round(spec.attackDamage * e.damageMult), e.x, e.z, spec.damageType, e);
+            this.spawnParticles(this.playerX, 0.9, this.playerZ, 10, 0xf97316, 7);
+          }
+        }
+        if (e.stateTimer <= 0) {
+          e.rig.bodyGroup.rotation.set(0, 0, 0);
+          e.rig.bodyGroup.position.y = 0;
+          e.squashY = 0.82;
+          e.state = 'recover';
+          e.stateTimer = 0.32;
+          e.attackCooldown = spec.cooldown;
+          if (e.hasToken) {
+            e.hasToken = false;
+            this.activeAttackTokens = Math.max(0, this.activeAttackTokens - 1);
+          }
+        }
       } else if (e.state === 'leap') {
         e.stateTimer -= dt;
         const p = 1 - Math.max(0, e.stateTimer / 0.28);
         e.x = THREE.MathUtils.lerp(e.leapStartX, e.leapTargetX, p);
         e.z = THREE.MathUtils.lerp(e.leapStartZ, e.leapTargetZ, p);
-        e.rig.bodyGroup.position.y = e.kind === 'cinder_hound' ? Math.sin(p * Math.PI) * 0.8 : Math.sin(p * Math.PI) * 2.1;
+        e.rig.bodyGroup.position.y =
+          e.kind === 'cinder_hound' || e.kind === 'demon_dog' || e.kind === 'wolf'
+            ? Math.sin(p * Math.PI) * 0.9
+            : e.kind === 'plague_frog'
+            ? Math.sin(p * Math.PI) * 1.45
+            : Math.sin(p * Math.PI) * 2.1;
 
         if (e.stateTimer <= 0) {
           e.rig.bodyGroup.position.y = 0;
-          e.squashY = 0.72;
+          e.squashY = 0.7;
           if (e.webLine) {
             this.scene.remove(e.webLine);
             e.webLine = null;
           }
-          const hitRad = e.kind === 'boss_hellhound' ? 3.6 : e.kind === 'cinder_hound' ? 2.0 : 1.7;
+          const hitRad =
+            e.kind === 'boss_hellhound'
+              ? 4.0
+              : e.kind === 'cinder_hound' || e.kind === 'demon_dog'
+              ? 1.85
+              : e.kind === 'plague_frog'
+              ? 1.35
+              : 1.55;
           if (Math.hypot(this.playerX - e.x, this.playerZ - e.z) <= hitRad) {
             this.hurtPlayer(Math.round(spec.attackDamage * e.damageMult), e.x, e.z, spec.damageType, e);
           }
           if (e.kind === 'boss_hellhound') {
-            this.spawnHazardPool(e.x, e.z, 2.8, 0xf97316, 12, 4.5, false, false, false, 'magic');
+            this.spawnHazardPool(e.x, e.z, 3.0, 0xf97316, 13, 4.5, false, false, false, 'magic');
             e.bossPattern += 1;
-          } else if (e.kind === 'cinder_hound') {
+          } else if (e.kind === 'cinder_hound' || e.kind === 'demon_dog') {
             this.spawnHazardPool(e.x, e.z, 1.7, 0xf97316, 9, 3.0, false, false, false, 'magic');
+          } else if (e.kind === 'plague_frog') {
+            this.spawnParticles(e.x, 0.3, e.z, 10, 0x84cc16, 5.5);
           }
           e.state = 'recover';
           e.stateTimer = spec.isBoss ? (bossEnraged ? 0.14 : 0.2) : 0.26;
@@ -3576,7 +4801,8 @@ export class GameEngine {
           }
         }
       } else if (e.state === 'attack') {
-        e.rig.weaponArm.rotation.x = 0.2;
+        e.rig.weaponArm.rotation.x = 0.25;
+        e.rig.bodyGroup.rotation.x = 0.2;
         if ((e.kind === 'robot_pistol' || e.kind === 'robot_pyro') && e.burstShotsLeft > 0) {
           e.burstTimer -= dt;
           if (e.burstTimer <= 0) {
@@ -3594,6 +4820,7 @@ export class GameEngine {
         e.stateTimer -= dt;
         if (e.stateTimer <= 0 && e.burstShotsLeft <= 0) {
           if (e.rig.laserLine) e.rig.laserLine.visible = false;
+          e.rig.bodyGroup.rotation.x = 0;
           e.state = 'recover';
           e.stateTimer = spec.hasWeakPoint ? (spec.isBoss ? 0.38 : 0.52) : spec.isBoss ? (bossEnraged ? 0.14 : 0.2) : 0.24;
           e.attackCooldown = spec.cooldown * (bossEnraged ? 0.68 : 1.0);
@@ -3607,6 +4834,7 @@ export class GameEngine {
         e.vx *= Math.exp(-10 * dt);
         e.vz *= Math.exp(-10 * dt);
         e.rig.weaponArm.rotation.x = THREE.MathUtils.damp(e.rig.weaponArm.rotation.x, 0, 10, dt);
+        e.rig.bodyGroup.rotation.x = THREE.MathUtils.damp(e.rig.bodyGroup.rotation.x, 0, 10, dt);
         e.stateTimer -= dt;
         if (e.stateTimer <= 0) e.state = 'chase';
       }
@@ -3628,6 +4856,16 @@ export class GameEngine {
             other.x -= (sdx / d) * push;
             other.z -= (sdz / d) * push;
           }
+        }
+        if (this.mapId === 2 && !spec.isBoss) {
+          const resolved = resolveCircleWallCollisions(
+            { x: e.x, z: e.z },
+            spec.radius,
+            LIMBO_WALLS,
+            this.limboUnlockedGates
+          );
+          e.x = resolved.x;
+          e.z = resolved.z;
         }
         if (Math.hypot(e.x, e.z) <= ARENA_RADIUS) {
           const c = clampToArena({ x: e.x, z: e.z }, spec.radius);
@@ -3654,30 +4892,202 @@ export class GameEngine {
     this.koEnemy(e);
   }
 
+  private transitionSatanPart(boss: ActiveEnemy, nextPart: 1 | 2 | 3 | 4 | 5): void {
+    this.satanPart = nextPart;
+    if (boss.rig.specialPart) {
+      boss.rig.specialPart.visible = nextPart === 3 || nextPart === 4;
+    }
+    boss.rig.bodyGroup.position.y = nextPart === 2 ? 1.8 : 0;
+    soundEngine.playBossRoar();
+    this.cameraTrauma = 0.55;
+    this.spawnParticles(boss.x, 2.2, boss.z, 34, SATAN_PART_META[nextPart].colorHex, 10);
+    this.setBanner(
+      `${SATAN_PART_META[nextPart].name.toUpperCase()} · ${SATAN_PART_META[nextPart].subtitle.toUpperCase()}`,
+      3.4
+    );
+
+    if (nextPart === 3) {
+      this.spawnEnemyAt('anchor_lord', -8.0, -6.0);
+      this.spawnEnemyAt('anchor_lord', 8.0, -6.0);
+    } else if (nextPart === 4) {
+      this.satanAltarsLit = [false, false, false, false];
+      this.objectiveTitle = 'Light 4 Ritual Seal Altars';
+      this.ritualProgress = 0;
+      this.ritualRequired = 4;
+      for (let i = 0; i < SATAN_ALTAR_POSITIONS.length; i++) {
+        const pos = SATAN_ALTAR_POSITIONS[i];
+        if (this.arena.satanAltars?.[i]) {
+          this.arena.satanAltars[i].visible = true;
+        }
+        const nodeMesh = createRitualNodeMesh(0xa855f7, false);
+        nodeMesh.position.set(pos.x, 0, pos.z);
+        this.scene.add(nodeMesh);
+        this.objectiveNodes.push({
+          id: this.nextEntityId++,
+          kind: 'satan_altar',
+          x: pos.x,
+          z: pos.z,
+          title: `Ritual Seal Altar ${i + 1}/4`,
+          subtitle: 'Light the altar to break Satan\'s Architect Shield',
+          actionLabel: '[E] Light Altar',
+          accentHex: '#a855f7',
+          completed: false,
+          mesh: nodeMesh,
+        });
+      }
+    } else if (nextPart === 5) {
+      if (this.arena.abyssRing) {
+        this.arena.abyssRing.visible = true;
+      }
+      if (this.enemies.filter((x) => x.state !== 'ko').length < 3) {
+        this.spawnEnemyAt('demon_suicider', -7, -4);
+        this.spawnEnemyAt('demon_suicider', 7, -4);
+      }
+    }
+    this.emitHud();
+  }
+
   private executeEnemyAttack(e: ActiveEnemy): void {
     const spec = ENEMY_ARCHETYPES[e.kind];
     const dmg = Math.round(spec.attackDamage * e.damageMult);
+    const fx = Math.sin(e.facing);
+    const fz = Math.cos(e.facing);
 
-    if (
+    if (e.kind === 'plague_frog') {
+      // Tongue whip attack in a tight narrow line directly in front of frog!
+      e.tongueTimer = 0.24;
+      const tipX = e.x + fx * 4.2;
+      const tipZ = e.z + fz * 4.2;
+      this.spawnParticles(tipX, 0.5, tipZ, 6, 0xf43f5e, 4.5);
+      const dLine = distancePointToSegment2D(this.playerX, this.playerZ, e.x, e.z, tipX, tipZ);
+      if (dLine <= PLAYER_RADIUS + 0.34) {
+        const pull = normalize2D(e.x - this.playerX, e.z - this.playerZ);
+        this.playerX += pull.x * 1.8;
+        this.playerZ += pull.z * 1.8;
+        this.hurtPlayer(dmg, e.x, e.z, 'magic', e);
+      }
+    } else if (e.kind === 'bone_construct') {
+      for (const a of [-0.18, 0, 0.18]) {
+        this.fireEnemyProjectile(e, 'enemy_arrow', 18, dmg, 0xe7e5e4, a, 'physical');
+      }
+    } else if (e.kind === 'frost_traitor') {
+      this.fireEnemyProjectile(e, 'enemy_sniper', 31, dmg, 0x22d3ee, 0, 'physical');
+    } else if (e.kind === 'scorpion') {
+      this.spawnSlashArc(e.x, e.z, e.facing, spec.attackRange, Math.PI * 0.45, 0x84cc16);
+      if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, spec.attackRange, Math.PI * 0.45)) {
+        this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);
+      }
+      this.spawnHazardPool(e.x + fx * 1.4, e.z + fz * 1.4, 1.15, 0x84cc16, 6, 3.0, false, false, false, 'magic');
+    } else if (e.kind === 'alligator') {
+      this.spawnSlashArc(e.x, e.z, e.facing, spec.attackRange, Math.PI * 0.45, 0x4ade80);
+      if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, spec.attackRange, Math.PI * 0.45)) {
+        this.playerVx *= 0.35;
+        this.playerVz *= 0.35;
+        this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);
+      }
+    } else if (e.kind === 'dire_capybara') {
+      this.spawnSlashArc(e.x, e.z, e.facing, spec.attackRange, Math.PI * 0.55, 0x4ade80);
+      if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, spec.attackRange, Math.PI * 0.55)) {
+        this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);
+      }
+      let healed = 0;
+      for (const ally of this.enemies) {
+        if (ally.id === e.id || ally.state === 'ko' || ENEMY_ARCHETYPES[ally.kind].isBoss) continue;
+        if (ally.hp < ally.maxHp && Math.hypot(ally.x - e.x, ally.z - e.z) <= 5.5) {
+          ally.hp = Math.min(ally.maxHp, ally.hp + 8);
+          this.spawnDamagePopup(ally.x, 1.8, ally.z, '+8', { color: '#4ade80', fontSize: 12 });
+          healed += 1;
+          if (healed >= 2) break;
+        }
+      }
+    } else if (e.kind === 'rat_swarm') {
+      this.spawnSlashArc(e.x, e.z, e.facing, spec.attackRange, Math.PI * 0.48, 0xef4444);
+      if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, spec.attackRange, Math.PI * 0.48)) {
+        this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);
+      }
+    } else if (
       e.kind === 'zombie_sword' ||
       e.kind === 'zombie_club' ||
       e.kind === 'wraith' ||
       e.kind === 'void_reaper' ||
-      e.kind === 'hell_knight' ||
-      e.kind === 'abyss_brute' ||
       e.kind === 'magma_slime' ||
-      e.kind === 'magma_mite'
+      e.kind === 'magma_mite' ||
+      e.kind === 'cultist_dagger' ||
+      e.kind === 'tree_mimic' ||
+      e.kind === 'ice_mimic' ||
+      e.kind === 'frost_undead'
     ) {
-      const col = e.kind === 'void_reaper' ? 0x22c55e : e.kind === 'wraith' ? 0xa855f7 : 0xef4444;
-      this.spawnSlashArc(e.x, e.z, e.facing, spec.attackRange, Math.PI * 0.9, col);
-      if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, spec.attackRange, Math.PI * 0.9)) {
+      const col =
+        e.kind === 'void_reaper'
+          ? 0x22c55e
+          : e.kind === 'wraith'
+          ? 0xa855f7
+          : e.kind.startsWith('frost') || e.kind === 'ice_mimic'
+          ? 0x38bdf8
+          : 0xef4444;
+      const arc = e.kind === 'zombie_club' || e.kind === 'tree_mimic' || e.kind === 'ice_mimic' ? Math.PI * 0.62 : Math.PI * 0.54;
+      this.spawnSlashArc(e.x, e.z, e.facing, spec.attackRange, arc, col);
+      if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, spec.attackRange, arc)) {
         this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);
       }
-    } else if (e.kind === 'skeleton' || e.kind === 'obsidian_sentinel') {
+    } else if (
+      e.kind === 'stone_construct' ||
+      e.kind === 'hell_knight' ||
+      e.kind === 'abyss_brute' ||
+      e.kind === 'demon_tyrant' ||
+      e.kind === 'frost_tyrant' ||
+      e.kind === 'abyss_paladin'
+    ) {
+      const dist = Math.hypot(this.playerX - e.x, this.playerZ - e.z);
+      const col = e.kind === 'frost_tyrant' ? 0x38bdf8 : e.kind === 'stone_construct' ? 0x94a3b8 : 0xe11d48;
+      if (dist <= spec.attackRange || e.kind === 'stone_construct' || e.kind === 'hell_knight' || e.kind === 'abyss_brute') {
+        const slamRange = Math.min(spec.attackRange, 3.6);
+        this.spawnSlashArc(e.x, e.z, e.facing, slamRange, Math.PI * 0.62, col);
+        if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, slamRange, Math.PI * 0.62)) {
+          this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);
+        }
+      } else {
+        this.fireEnemyProjectile(e, 'enemy_paladin_wave', 17, dmg, col, 0, spec.damageType);
+      }
+    } else if (e.kind === 'high_demon') {
+      const dist = Math.hypot(this.playerX - e.x, this.playerZ - e.z);
+      if (dist <= 2.9) {
+        this.spawnSlashArc(e.x, e.z, e.facing, 2.9, Math.PI * 0.6, 0xef4444);
+        if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, 2.9, Math.PI * 0.6)) {
+          this.hurtPlayer(dmg, e.x, e.z, 'hybrid', e);
+        }
+      } else {
+        for (const a of [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5]) {
+          this.fireEnemyProjectile(e, 'enemy_fire', 16, Math.round(dmg * 0.85), 0xf97316, a, 'magic');
+        }
+      }
+    } else if (e.kind === 'anchor_lord') {
+      const dist = Math.hypot(this.playerX - e.x, this.playerZ - e.z);
+      if (dist <= 3.3) {
+        this.spawnSlashArc(e.x, e.z, e.facing, 3.3, Math.PI * 0.65, 0xa855f7);
+        if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, 3.3, Math.PI * 0.65)) {
+          this.hurtPlayer(dmg, e.x, e.z, 'physical', e);
+        }
+      } else {
+        this.spawnSlashArc(e.x, e.z, e.facing, 8.0, 0.28, 0xa855f7);
+        const dLine = distancePointToSegment2D(this.playerX, this.playerZ, e.x, e.z, e.x + fx * 8.0, e.z + fz * 8.0);
+        if (dLine <= PLAYER_RADIUS + 0.55) {
+          const pull = normalize2D(e.x - this.playerX, e.z - this.playerZ);
+          this.playerX += pull.x * 3.0;
+          this.playerZ += pull.z * 3.0;
+          this.hurtPlayer(dmg, e.x, e.z, 'physical', e);
+        }
+      }
+    } else if (e.kind === 'skeleton' || e.kind === 'possessed_skeleton' || e.kind === 'obsidian_sentinel') {
       const range = spec.attackRange;
-      this.spawnSlashArc(e.x, e.z, e.facing, range, e.kind === 'obsidian_sentinel' ? 0.55 : 0.25, e.kind === 'obsidian_sentinel' ? 0xf97316 : 0xf43f5e);
-      const fx = Math.sin(e.facing);
-      const fz = Math.cos(e.facing);
+      this.spawnSlashArc(
+        e.x,
+        e.z,
+        e.facing,
+        range,
+        e.kind === 'obsidian_sentinel' ? 0.55 : 0.25,
+        e.kind === 'obsidian_sentinel' ? 0xf97316 : 0xf43f5e
+      );
       const dLine = distancePointToSegment2D(this.playerX, this.playerZ, e.x, e.z, e.x + fx * range, e.z + fz * range);
       if (dLine <= PLAYER_RADIUS + (e.kind === 'obsidian_sentinel' ? 1.15 : 0.55)) {
         this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);
@@ -3691,15 +5101,41 @@ export class GameEngine {
       }
     } else if (e.kind === 'skeleton_archer') {
       this.fireEnemyProjectile(e, 'enemy_arrow', 22, dmg, 0xa78bfa, 0, 'physical');
-    } else if (e.kind === 'cultist') {
-      this.fireEnemyProjectile(e, 'enemy_bullet', 16, dmg, 0x8b5cf6, 0, 'magic');
-    } else if (e.kind === 'wisp_lantern') {
-      this.fireEnemyProjectile(e, 'enemy_wisp', 12, dmg, 0x5eead4, 0, 'magic', true);
+    } else if (e.kind === 'cultist' || e.kind === 'cultist_empowered' || e.kind === 'cult_spirit') {
+      this.fireEnemyProjectile(
+        e,
+        'enemy_bullet',
+        16,
+        dmg,
+        e.kind === 'cult_spirit' ? 0x67e8f9 : 0x8b5cf6,
+        0,
+        'magic'
+      );
+      if (e.kind === 'cultist_empowered') {
+        this.fireEnemyProjectile(e, 'enemy_bullet', 16, dmg, 0xc084fc, 0.22, 'magic');
+      }
+    } else if (e.kind === 'wisp_lantern' || e.kind === 'evil_spirit' || e.kind === 'phantom_fox' || e.kind === 'wailing_shade') {
+      this.fireEnemyProjectile(
+        e,
+        'enemy_wisp',
+        13,
+        dmg,
+        e.kind === 'wailing_shade' ? 0x67e8f9 : 0x5eead4,
+        0,
+        'magic',
+        true
+      );
+    } else if (e.kind === 'angered_spirit' || e.kind === 'vengeful_spirit' || e.kind === 'bitter_spirit') {
+      const spread = e.kind === 'angered_spirit' ? [0] : [-0.18, 0.18];
+      for (const a of spread) {
+        this.fireEnemyProjectile(e, 'enemy_green_orb', 15, dmg, 0x38bdf8, a, 'magic', e.kind === 'vengeful_spirit');
+      }
     } else if (e.kind === 'bog_shaman') {
       this.fireEnemyProjectile(e, 'enemy_blight', 14, dmg, 0xa3e635, 0, 'magic');
-    } else if (e.kind === 'hell_warlock') {
+    } else if (e.kind === 'hell_warlock' || e.kind === 'tempter' || e.kind === 'frost_tempter' || e.kind === 'demon_lord') {
+      const col = e.kind === 'frost_tempter' ? 0x38bdf8 : 0xf97316;
       for (const a of [-0.24, 0, 0.24]) {
-        this.fireEnemyProjectile(e, 'enemy_fire', 17, dmg, 0xf97316, a, 'magic');
+        this.fireEnemyProjectile(e, 'enemy_fire', 17, dmg, col, a, 'magic');
       }
     } else if (e.kind === 'spectral_banshee') {
       for (const a of [-0.22, 0, 0.22]) {
@@ -3707,7 +5143,6 @@ export class GameEngine {
       }
     } else if (e.kind === 'plague_alchemist') {
       this.fireEnemyProjectile(e, 'enemy_flask', 15, dmg, 0x4ade80, 0, 'magic');
-      // Alchemist also heals up to 2 nearby non-boss allies!
       let healed = 0;
       for (const ally of this.enemies) {
         if (ally.id === e.id || ally.state === 'ko' || ENEMY_ARCHETYPES[ally.kind].isBoss) continue;
@@ -3718,16 +5153,6 @@ export class GameEngine {
           healed += 1;
           if (healed >= 2) break;
         }
-      }
-    } else if (e.kind === 'abyss_paladin') {
-      const dist = Math.hypot(this.playerX - e.x, this.playerZ - e.z);
-      if (dist <= 3.6) {
-        this.spawnSlashArc(e.x, e.z, e.facing, 3.6, Math.PI * 0.95, 0xe11d48);
-        if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, 3.6, Math.PI * 0.95)) {
-          this.hurtPlayer(dmg, e.x, e.z, 'physical', e);
-        }
-      } else {
-        this.fireEnemyProjectile(e, 'enemy_paladin_wave', 18, dmg, 0xe11d48, 0, 'hybrid');
       }
     } else if (e.kind === 'imp' || e.kind === 'magma_imp') {
       this.fireEnemyProjectile(e, 'enemy_fire', 17, dmg, e.kind === 'magma_imp' ? 0xff5500 : 0xf97316, 0, 'magic');
@@ -3785,7 +5210,79 @@ export class GameEngine {
         this.spawnHazardPool(this.playerX, this.playerZ, 2.2, 0xf97316, Math.round(dmg * 0.7), 4.0, false, false, false, 'magic');
       }
       if (this.enemies.length < (phase2 ? 5 : 4)) {
-        this.spawnEnemyAt(phase2 ? 'magma_imp' : 'imp', boss.x + 3.2, boss.z);
+        this.spawnEnemyAt(phase2 ? 'demon_dog' : 'cultist_empowered', boss.x + 3.2, boss.z);
+      }
+    } else if (boss.kind === 'boss_guardian') {
+      if (p % 3 === 0) {
+        this.spawnSlashArc(boss.x, boss.z, boss.facing, 7.2, Math.PI * 2, 0x38bdf8);
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.4);
+        if (Math.hypot(this.playerX - boss.x, this.playerZ - boss.z) <= 7.2) {
+          this.hurtPlayer(dmg, boss.x, boss.z, 'physical', boss);
+        }
+      } else if (p % 3 === 1) {
+        this.spawnSlashArc(boss.x, boss.z, boss.facing, 12.5, 0.42, 0x94a3b8);
+        if (isPointInCone(boss.x, boss.z, boss.facing, this.playerX, this.playerZ, PLAYER_RADIUS, 12.5, 0.65)) {
+          const pull = normalize2D(boss.x - this.playerX, boss.z - this.playerZ);
+          this.playerX += pull.x * 4.2;
+          this.playerZ += pull.z * 4.2;
+          this.hurtPlayer(Math.round(dmg * 0.75), boss.x, boss.z, 'physical', boss);
+          this.setBanner('CHAIN HOOK PULL!', 1.4);
+        }
+      } else {
+        if (!this.guardianLantern.active) {
+          const ally = this.enemies.find((x) => x.id !== boss.id && x.state !== 'ko');
+          const lx = ally ? ally.x : boss.x * 0.45;
+          const lz = ally ? ally.z : boss.z * 0.45;
+          const mesh = createGuardianLanternMesh();
+          mesh.position.set(lx, 0, lz);
+          this.scene.add(mesh);
+          this.guardianLantern = { active: true, x: lx, z: lz, life: 8.5, mesh };
+          this.setBanner('GUARDIAN THREW SPIRIT LANTERN · SHOOT IT FOR CRIT!', 2.6);
+        }
+        if (this.enemies.length < (phase2 ? 5 : 4)) {
+          this.spawnEnemyAt(phase2 ? 'vengeful_spirit' : 'angered_spirit', boss.x - 3.0, boss.z + 2.0);
+        }
+      }
+    } else if (boss.kind === 'boss_dragon') {
+      if (p % 3 === 0) {
+        this.spawnSlashArc(boss.x, boss.z, boss.facing, 7.2, Math.PI * 1.15, 0xf97316);
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.42);
+        if (isPointInCone(boss.x, boss.z, boss.facing, this.playerX, this.playerZ, PLAYER_RADIUS, 7.2, Math.PI * 1.15)) {
+          this.hurtPlayer(dmg, boss.x, boss.z, 'physical', boss);
+        }
+      } else if (p % 3 === 1) {
+        for (let i = -4; i <= 4; i++) {
+          this.fireEnemyProjectile(boss, 'enemy_fire', 20, Math.round(dmg * 0.8), 0xf97316, i * 0.13, 'magic');
+        }
+        this.spawnHazardPool(this.playerX, this.playerZ, 2.4, 0xf97316, Math.round(dmg * 0.65), 1.1, true, false, false, 'magic');
+      } else {
+        this.spawnSlashArc(boss.x, boss.z, boss.facing, 8.2, Math.PI * 2, 0xdc2626);
+        if (Math.hypot(this.playerX - boss.x, this.playerZ - boss.z) <= 8.2) {
+          this.hurtPlayer(Math.round(dmg * 0.85), boss.x, boss.z, 'hybrid', boss);
+        }
+        if (this.enemies.length < 4) {
+          this.spawnEnemyAt('animal_demon', boss.x - 3.4, boss.z);
+        }
+      }
+    } else if (boss.kind === 'boss_cain') {
+      if (p % 3 === 0) {
+        this.spawnSlashArc(boss.x, boss.z, boss.facing, 6.8, Math.PI * 1.2, 0xef4444);
+        if (isPointInCone(boss.x, boss.z, boss.facing, this.playerX, this.playerZ, PLAYER_RADIUS, 6.8, Math.PI * 1.2)) {
+          this.hurtPlayer(dmg, boss.x, boss.z, 'physical', boss);
+        }
+      } else if (p % 3 === 1) {
+        const count = phase2 ? 12 : 8;
+        for (let i = 0; i < count; i++) {
+          this.fireEnemyProjectile(boss, 'enemy_green_orb', 18, Math.round(dmg * 0.78), 0x38bdf8, (i / count) * Math.PI * 2, 'magic');
+        }
+        this.spawnHazardPool(this.playerX, this.playerZ, 2.6, 0x38bdf8, Math.round(dmg * 0.75), 1.05, true, false, false, 'magic');
+      } else {
+        if (this.enemies.length < 5) {
+          this.spawnEnemyAt('frost_traitor', boss.x + 3.2, boss.z);
+        }
+        for (const off of [-0.3, 0, 0.3]) {
+          this.fireEnemyProjectile(boss, 'enemy_paladin_wave', 20, Math.round(dmg * 0.85), 0xef4444, off, 'hybrid');
+        }
       }
     } else if (boss.kind === 'boss_golem') {
       if (p % 2 === 0) {
@@ -3827,28 +5324,44 @@ export class GameEngine {
         }
       }
     } else if (boss.kind === 'boss_satan') {
-      if (p % 3 === 0) {
-        this.spawnSlashArc(boss.x, boss.z, boss.facing, 7.2, Math.PI * 1.15, 0xe11d48);
-        if (Math.hypot(this.playerX - boss.x, this.playerZ - boss.z) <= 7.2) {
-          this.hurtPlayer(dmg, boss.x, boss.z, 'hybrid', boss);
+      if (this.satanPart === 1) {
+        if (p % 2 === 0) {
+          this.spawnSlashArc(boss.x, boss.z, boss.facing, 7.2, Math.PI * 1.15, 0xe11d48);
+          if (Math.hypot(this.playerX - boss.x, this.playerZ - boss.z) <= 7.2) {
+            this.hurtPlayer(dmg, boss.x, boss.z, 'physical', boss);
+          }
+        } else {
+          for (let i = -2; i <= 2; i++) {
+            this.fireEnemyProjectile(boss, 'enemy_fire', 20, Math.round(dmg * 0.78), 0xf97316, i * 0.16, 'magic');
+          }
         }
-        for (let i = -3; i <= 3; i++) {
-          this.fireEnemyProjectile(boss, 'enemy_fire', 21, Math.round(dmg * 0.82), 0xf97316, i * 0.14, 'magic');
-        }
-      } else if (p % 3 === 1) {
-        const count = phase2 ? 16 : 10;
+      } else if (this.satanPart === 2) {
+        const count = 12;
         for (let i = 0; i < count; i++) {
-          this.fireEnemyProjectile(boss, 'enemy_fire', 17, Math.round(dmg * 0.78), 0xe11d48, (i / count) * Math.PI * 2 + p * 0.24, 'magic');
+          this.fireEnemyProjectile(boss, 'enemy_fire', 17, Math.round(dmg * 0.72), 0xf97316, (i / count) * Math.PI * 2 + p * 0.35, 'magic');
         }
+        for (let m = 0; m < 3; m++) {
+          const mx = this.playerX + (m === 0 ? 0 : (Math.random() - 0.5) * 9.0);
+          const mz = this.playerZ + (m === 0 ? 0 : (Math.random() - 0.5) * 9.0);
+          this.spawnHazardPool(mx, mz, 2.8, 0xe11d48, Math.round(dmg * 0.85), 1.15, true, false, false, 'magic');
+        }
+      } else if (this.satanPart === 3 || this.satanPart === 4) {
+        const count = 10;
+        for (let i = 0; i < count; i++) {
+          this.fireEnemyProjectile(boss, 'enemy_fire', 17, Math.round(dmg * 0.74), 0xa855f7, (i / count) * Math.PI * 2 + p * 0.25, 'magic');
+        }
+        this.spawnHazardPool(this.playerX, this.playerZ, 2.8, 0xa855f7, Math.round(dmg * 0.85), 1.1, true, false, false, 'magic');
       } else {
-        const meteors = phase2 ? 5 : 3;
-        for (let m = 0; m < meteors; m++) {
-          const mx = this.playerX + (m === 0 ? 0 : (Math.random() - 0.5) * 9.5);
-          const mz = this.playerZ + (m === 0 ? 0 : (Math.random() - 0.5) * 9.5);
-          this.spawnHazardPool(mx, mz, 3.0, 0xe11d48, dmg, 1.05, true, false, false, 'magic');
+        // Part 5: The True Devil
+        const dash = normalize2D(this.playerX - boss.x, this.playerZ - boss.z);
+        boss.vx += dash.x * 18;
+        boss.vz += dash.z * 18;
+        this.spawnSlashArc(boss.x, boss.z, boss.facing, 7.6, Math.PI * 1.35, 0xfacc15);
+        if (Math.hypot(this.playerX - boss.x, this.playerZ - boss.z) <= 7.6) {
+          this.hurtPlayer(Math.round(dmg * 1.1), boss.x, boss.z, 'hybrid', boss);
         }
-        if (this.enemies.length < (phase2 ? 5 : 3)) {
-          this.spawnEnemyAt(phase2 ? 'void_reaper' : 'magma_imp', boss.x + 3.6, boss.z);
+        for (let i = 0; i < 14; i++) {
+          this.fireEnemyProjectile(boss, 'enemy_fire', 18, Math.round(dmg * 0.8), 0xe11d48, (i / 14) * Math.PI * 2 + p * 0.28, 'magic');
         }
       }
     }
@@ -3991,6 +5504,35 @@ export class GameEngine {
   ): void {
     if (this.playerInvulnTimer > 0 || this.screen !== 'playing') return;
 
+    // Timed Parry [F]: Negates hit, generates VP, exposes boss weakpoints & staggers enemies!
+    if (this.parryWindowTimer > 0 && !isDot) {
+      this.parryWindowTimer = 0;
+      this.playerRig.parryRing.visible = false;
+      this.playerInvulnTimer = 0.55;
+      this.violencePoints = Math.min(100, this.violencePoints + 18);
+      soundEngine.playParrySuccess();
+      this.spawnParticles(this.playerX, 1.2, this.playerZ, 20, 0xfacc15, 8.5);
+      this.spawnDamagePopup(this.playerX, 2.2, this.playerZ, 'PARRY!', { color: '#facc15', fontSize: 16 });
+      if (attacker && attacker.state !== 'ko') {
+        if (attacker.kind === 'boss_dragon') {
+          attacker.coreExposedTimer = 4.5;
+          this.setBanner('DRAGON HEART EXPOSED! STRIKE NOW!', 2.2);
+        } else if (attacker.kind === 'boss_cain') {
+          this.cainMarkDimTimer = 5.0;
+          this.setBanner('MARK OF CAIN SHATTERED! STRIKE FREELY!', 2.2);
+        } else if (attacker.kind === 'boss_satan') {
+          this.satanStaggerTimer = 3.5;
+          attacker.coreExposedTimer = 3.0;
+          this.setBanner('SATAN STAGGERED! PUNISH HIM!', 2.0);
+        } else {
+          attacker.rootTimer = 1.6;
+          this.damageEnemy(attacker, 28, 12, this.playerX, this.playerZ, false, true, 'true');
+        }
+      }
+      this.emitHud();
+      return;
+    }
+
     // Banshee's Veil Spell Shield Annul
     if (this.wearableId === 'banshees_veil' && this.bansheeReady) {
       this.bansheeReady = false;
@@ -4085,7 +5627,7 @@ export class GameEngine {
       soundEngine.playPlayerHurt();
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
       this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.45);
-      this.spawnParticles(this.playerX, 1.0, this.playerZ, 16, 0xef4444, 7.0);
+      this.spawnBloodSplash(this.playerX, this.playerZ, sourceX, sourceZ, 12, 0xef4444, 0x991b1b);
     }
 
     if (this.playerHp <= 0) {
@@ -4248,6 +5790,25 @@ export class GameEngine {
       p.z += p.vz * dt;
       p.mesh.position.set(p.x, 1.0, p.z);
 
+      // Map 4 & Map 5 Cover Ice/Stone Pillars block enemy projectiles
+      if (!p.fromPlayer && (this.mapId === 4 || this.mapId === 5)) {
+        let hitPillar = false;
+        for (let idx = 0; idx < TREACHERY_PILLAR_POSITIONS.length; idx++) {
+          if (this.mapId === 4 && this.icePillarDestroyed[idx]) continue;
+          const pillar = TREACHERY_PILLAR_POSITIONS[idx];
+          if (Math.hypot(p.x - pillar.x, p.z - pillar.z) <= 1.25) {
+            hitPillar = true;
+            this.spawnParticles(p.x, 1.1, p.z, 6, 0x67e8f9, 5);
+            break;
+          }
+        }
+        if (hitPillar) {
+          p.active = false;
+          p.mesh.visible = false;
+          continue;
+        }
+      }
+
       if (p.life <= 0 || Math.hypot(p.x, p.z) > ARENA_RADIUS + 6) {
         if (p.kind === 'enemy_acid') this.spawnHazardPool(p.x, p.z, 1.85, 0x84cc16, 8, 5.0, false, false, false, 'magic');
         else if (p.kind === 'enemy_blight' || p.kind === 'enemy_flask') this.spawnHazardPool(p.x, p.z, 2.0, 0x22c55e, 9, 3.6, false, false, false, 'magic');
@@ -4258,6 +5819,59 @@ export class GameEngine {
       }
 
       if (p.fromPlayer) {
+        if (this.guardianLantern.active) {
+          const dLantern = distancePointToSegment2D(
+            this.guardianLantern.x,
+            this.guardianLantern.z,
+            prevX,
+            prevZ,
+            p.x,
+            p.z
+          );
+          if (dLantern <= 1.35) {
+            const guardian = this.enemies.find((x) => x.kind === 'boss_guardian' && x.state !== 'ko');
+            if (guardian) {
+              this.damageEnemy(guardian, Math.round(p.damage * 2.5), 2, p.x, p.z, false, true, 'true');
+              this.spawnDamagePopup(this.guardianLantern.x, 2.2, this.guardianLantern.z, 'LANTERN CRIT!', {
+                color: '#facc15',
+                fontSize: 16,
+              });
+              this.spawnParticles(this.guardianLantern.x, 1.4, this.guardianLantern.z, 16, 0xfacc15, 7);
+            }
+            if (!p.pierce) {
+              p.active = false;
+              p.mesh.visible = false;
+              continue;
+            }
+          }
+        }
+
+        if (p.kind === 'saunfrdv_shot') {
+          for (const node of this.objectiveNodes) {
+            if (node.completed) continue;
+            if (node.kind === 'seal_pylon' || node.kind === 'ice_prison') {
+              if (Math.hypot(p.x - node.x, p.z - node.z) <= 1.85) {
+                this.interactObjectiveNode(node);
+              }
+            }
+          }
+          if (this.mapId === 4) {
+            for (let idx = 0; idx < TREACHERY_CONDUIT_POSITIONS.length; idx++) {
+              const cond = TREACHERY_CONDUIT_POSITIONS[idx];
+              if (this.conduitCooldowns[idx] <= 0 && Math.hypot(p.x - cond.x, p.z - cond.z) <= 1.85) {
+                this.conduitCooldowns[idx] = 8.0;
+                soundEngine.playExplosion();
+                this.spawnParticles(cond.x, 1.6, cond.z, 26, 0x38bdf8, 10);
+                const cain = this.enemies.find((x) => x.kind === 'boss_cain' && x.state !== 'ko');
+                if (cain) {
+                  this.cainMarkDimTimer = 5.5;
+                  this.setBanner('CONDUIT OVERLOADED · CAIN MARK DIMMED!', 2.4);
+                }
+              }
+            }
+          }
+        }
+
         for (const enemy of this.enemies) {
           if (enemy.state === 'ko' || enemy.state === 'phase' || p.hitIds.has(enemy.id)) continue;
           const spec = ENEMY_ARCHETYPES[enemy.kind];
@@ -4454,6 +6068,123 @@ export class GameEngine {
     return mesh;
   }
 
+  private createGroundLineTelegraph(
+    x: number,
+    z: number,
+    facing: number,
+    length: number,
+    width: number,
+    colorHex: number
+  ): THREE.Mesh {
+    const geo = new THREE.PlaneGeometry(width, length);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x + Math.sin(facing) * (length * 0.5), 0.045, z + Math.cos(facing) * (length * 0.5));
+    mesh.rotation.y = facing;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  private getEnemyBloodColors(kind: EnemyKind): { burstColor: number; decalColor: number | null } {
+    if (
+      kind === 'robot_pistol' ||
+      kind === 'robot_pyro' ||
+      kind === 'robot_sniper' ||
+      kind === 'robot_tesla' ||
+      kind === 'stone_construct' ||
+      kind === 'obsidian_sentinel'
+    ) {
+      return { burstColor: 0xfbbf24, decalColor: null };
+    }
+    if (
+      kind === 'plague_frog' ||
+      kind === 'spider' ||
+      kind === 'spider_spitter' ||
+      kind === 'zombie_sword' ||
+      kind === 'zombie_club' ||
+      kind === 'zombie_bomber' ||
+      kind === 'boss_zombie' ||
+      kind === 'bog_shaman' ||
+      kind === 'plague_alchemist' ||
+      kind === 'plague_archon'
+    ) {
+      return { burstColor: 0x65a30d, decalColor: 0x4d7c0f };
+    }
+    if (kind === 'magma_slime' || kind === 'magma_mite' || kind === 'magma_imp' || kind === 'boss_golem') {
+      return { burstColor: 0xff5500, decalColor: null };
+    }
+    if (
+      kind.includes('spirit') ||
+      kind === 'wraith' ||
+      kind === 'wailing_shade' ||
+      kind === 'spectral_banshee' ||
+      kind === 'wisp_lantern' ||
+      kind === 'phantom_fox'
+    ) {
+      return { burstColor: 0x38bdf8, decalColor: null };
+    }
+    return { burstColor: 0xdc2626, decalColor: 0x991b1b };
+  }
+
+  private spawnBloodSplash(
+    x: number,
+    z: number,
+    originX: number,
+    originZ: number,
+    count: number,
+    burstColor: number,
+    decalColor: number | null
+  ): void {
+    const dir = normalize2D(x - originX, z - originZ);
+    for (let i = 0; i < count; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
+      const spreadAngle = (Math.random() - 0.5) * 1.35;
+      const cosA = Math.cos(spreadAngle);
+      const sinA = Math.sin(spreadAngle);
+      const dx = dir.x * cosA - dir.z * sinA;
+      const dz = dir.x * sinA + dir.z * cosA;
+      const spd = 4.2 + Math.random() * 6.5;
+      p.active = true;
+      p.x = x;
+      p.y = 0.75 + Math.random() * 0.45;
+      p.z = z;
+      p.vx = dx * spd;
+      p.vy = 2.6 + Math.random() * 3.8;
+      p.vz = dz * spd;
+      p.maxLife = 0.24 + Math.random() * 0.2;
+      p.life = p.maxLife;
+      p.size = 0.75 + Math.random() * 0.75;
+      p.color.setHex(burstColor);
+    }
+
+    if (decalColor !== null) {
+      if (this.bloodDecals.length >= 56) {
+        const oldest = this.bloodDecals.shift();
+        if (oldest) {
+          this.scene.remove(oldest);
+          oldest.geometry.dispose();
+          (oldest.material as THREE.Material).dispose();
+        }
+      }
+      const decal = createBloodDecalMesh(this.textures);
+      const s = 0.7 + Math.random() * 0.65;
+      decal.position.set(x + dir.x * 0.35 + (Math.random() - 0.5) * 0.35, 0.019, z + dir.z * 0.35 + (Math.random() - 0.5) * 0.35);
+      decal.rotation.y = Math.random() * Math.PI * 2;
+      decal.scale.set(s, 1, s);
+      (decal.material as THREE.MeshBasicMaterial).color.setHex(decalColor);
+      this.scene.add(decal);
+      this.bloodDecals.push(decal);
+    }
+  }
+
   private createWebStrandLine(x1: number, z1: number, x2: number, z2: number): THREE.Line {
     const geo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(x1, 0.5, z1),
@@ -4543,6 +6274,31 @@ export class GameEngine {
     const aliveCount = this.enemies.filter((e) => e.state !== 'ko').length;
     const activeBoss = this.enemies.find((e) => e.state !== 'ko' && ENEMY_ARCHETYPES[e.kind].isBoss);
 
+    let bossStatusText: string | null = null;
+    if (activeBoss) {
+      if (activeBoss.kind === 'boss_dragon') {
+        bossStatusText =
+          activeBoss.coreExposedTimer > 0
+            ? 'HEART EXPOSED · STRIKE NOW!'
+            : 'SCALES IMPERVIOUS · PARRY [F] CLAW TO EXPOSE HEART';
+      } else if (activeBoss.kind === 'boss_cain') {
+        bossStatusText =
+          this.cainMarkDimTimer > 0
+            ? 'MARK SHATTERED · FULL DAMAGE'
+            : 'MARK REFLECTIVE · PARRY [F] OR HIT CONDUIT';
+      } else if (activeBoss.kind === 'boss_guardian') {
+        bossStatusText = this.guardianLantern.active
+          ? 'LANTERN THROWN · SHOOT LANTERN FOR 2.5x CRIT!'
+          : 'CHAIN WARDEN · WATCH FOR LANTERN THROW';
+      } else if (activeBoss.kind === 'boss_satan') {
+        bossStatusText = this.satanKneeling
+          ? 'KNEELING (1 HP) · FINISH WITH SAUNFRDV [4]!'
+          : SATAN_PART_META[this.satanPart as 1 | 2 | 3 | 4 | 5]?.name ?? null;
+      } else if (activeBoss.kind === 'boss_hellhound') {
+        bossStatusText = 'THREE-HEADED INFERNAL HOUND';
+      }
+    }
+
     this.onHudUpdate({
       screen: this.screen,
       mapId: this.mapId,
@@ -4571,6 +6327,8 @@ export class GameEngine {
       bossName: activeBoss ? ENEMY_ARCHETYPES[activeBoss.kind].name : null,
       bossHp: activeBoss ? Math.max(0, Math.round(activeBoss.hp)) : 0,
       bossMaxHp: activeBoss ? activeBoss.maxHp : 0,
+      bossStatusText,
+      satanPart: this.satanPart,
       combo: this.combo,
       weaponId: this.weaponId,
       ownedWeapons: [...this.ownedWeapons],
@@ -4587,6 +6345,8 @@ export class GameEngine {
       dashCooldownRatio: this.dashCharges > 0 ? 0 : Math.min(1, this.dashRechargeTimer / stats.dashCooldown),
       dashCharges: this.dashCharges,
       maxDashCharges: stats.maxDashCharges,
+      parryCooldownRatio: Math.min(1, this.parryCooldown / 1.0),
+      isParrying: this.parryWindowTimer > 0,
       isBlocking: this.blockTimer > 0,
       boosts: {
         speedTimer: Number(this.boostSpeedTimer.toFixed(1)),
@@ -4594,6 +6354,13 @@ export class GameEngine {
         shieldTimer: Number(this.boostShieldTimer.toFixed(1)),
       },
       rushStacks: this.rushStacks,
+      violencePoints: Math.round(this.violencePoints),
+      weaponParts: this.weaponParts,
+      saunfrdvUnlocked: this.saunfrdvUnlocked,
+      saunfrdvOvercharge: Math.min(100, Math.round(this.violencePoints)),
+      curseActive: this.curseActive,
+      objectiveTitle: this.objectiveTitle,
+      objectiveProgressText: this.getObjectiveProgressText(),
       elapsedSeconds: Math.round(this.elapsedSeconds),
       activeEnemyCount: aliveCount,
       bannerText: this.bannerText,

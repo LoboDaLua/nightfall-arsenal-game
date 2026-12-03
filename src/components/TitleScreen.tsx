@@ -107,14 +107,14 @@ export function TitleScreen({
 
         <div className="mt-3 flex flex-wrap items-center gap-4 text-xs font-bold tracking-widest uppercase hud-text-stroke tabular-nums">
           {bestScore > 0 && <span className="text-slate-300">Best Score: {bestScore}</span>}
-          <span className="text-sky-300">5 Realms · 25 Weapons · 8 Relics</span>
+          <span className="text-sky-300">5 Realms · 26 Weapons · 8 Relics</span>
         </div>
       </div>
 
       {/* Bottom Safe-Margin Single Flat Control Hint */}
       <div className="w-full text-center pb-1">
         <p className="text-[11px] sm:text-xs font-bold tracking-wider uppercase text-slate-300/90 hud-text-stroke">
-          WASD Move · LMB/J Primary · RMB/K Secondary · E Interact · G Next Wave · H Potion · Q/1-3 Swap · Space Dash · Esc Pause
+          WASD Move · LMB/J Primary · RMB/K Secondary · F Parry · E Interact · G Next Wave · H Potion · Q/1-4 Swap · Space Dash · Esc Pause
         </p>
       </div>
     </div>

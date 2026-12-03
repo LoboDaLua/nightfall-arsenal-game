@@ -8,6 +8,7 @@ interface TouchControlsProps {
   onMove: (x: number, z: number) => void;
   onPrimary: () => void;
   onSecondary: () => void;
+  onParry: () => void;
   onDash: () => void;
   onUsePotion: () => void;
   onCycleWeapon: () => void;
@@ -20,6 +21,7 @@ export function TouchControls({
   onMove,
   onPrimary,
   onSecondary,
+  onParry,
   onDash,
   onUsePotion,
   onCycleWeapon,
@@ -157,15 +159,41 @@ export function TouchControls({
       <div className="pointer-events-auto grid grid-cols-2 gap-2 items-end">
         <button
           type="button"
+          aria-label="Parry"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            onParry();
+          }}
+          onClick={onParry}
+          className="ps1-button w-14 h-11 rounded-lg text-[10px] font-black uppercase tracking-wider text-yellow-200 border-yellow-400"
+        >
+          Parry
+        </button>
+
+        <button
+          type="button"
           aria-label="Dash"
           onPointerDown={(e) => {
             e.preventDefault();
             onDash();
           }}
           onClick={onDash}
-          className="ps1-button w-14 h-11 rounded-lg text-[10px] font-black uppercase tracking-wider text-indigo-200 border-indigo-400"
+          className="ps1-button w-16 h-11 rounded-lg text-[10px] font-black uppercase tracking-wider text-indigo-200 border-indigo-400"
         >
           Dash
+        </button>
+
+        <button
+          type="button"
+          aria-label={`Primary attack: ${weapon.primary.name}`}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            onPrimary();
+          }}
+          onClick={onPrimary}
+          className="ps1-button w-14 h-12 rounded-lg text-[10px] font-black uppercase tracking-wider text-sky-100 border-sky-400 px-1 leading-tight"
+        >
+          {weapon.primary.name}
         </button>
 
         <button
@@ -179,19 +207,6 @@ export function TouchControls({
           className="ps1-button w-16 h-12 rounded-lg text-[10px] font-black uppercase tracking-wider text-amber-200 border-amber-400 flex flex-col items-center justify-center px-1 leading-tight"
         >
           <span>{weapon.secondary.name}</span>
-        </button>
-
-        <button
-          type="button"
-          aria-label={`Primary attack: ${weapon.primary.name}`}
-          onPointerDown={(e) => {
-            e.preventDefault();
-            onPrimary();
-          }}
-          onClick={onPrimary}
-          className="col-span-2 ps1-button h-12 rounded-lg text-xs font-black uppercase tracking-wider text-sky-100 border-sky-400"
-        >
-          {weapon.primary.name}
         </button>
       </div>
     </div>

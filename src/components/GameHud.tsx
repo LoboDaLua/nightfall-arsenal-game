@@ -179,8 +179,29 @@ export function GameHud({
           {(hud.boosts.speedTimer > 0 ||
             hud.boosts.rageTimer > 0 ||
             hud.boosts.shieldTimer > 0 ||
-            hud.rushStacks > 0) && (
+            hud.rushStacks > 0 ||
+            hud.mapId >= 3 ||
+            hud.saunfrdvUnlocked ||
+            hud.curseActive) && (
             <div className="mt-1 flex flex-wrap gap-1 text-[9px] font-black uppercase tabular-nums">
+              {(hud.mapId >= 3 || hud.saunfrdvUnlocked) && (
+                <span
+                  className="px-1 bg-amber-950/90 border border-amber-500/80 text-amber-200"
+                  data-testid="hud-vp"
+                >
+                  VP {hud.violencePoints}/100
+                </span>
+              )}
+              {hud.mapId === 3 && !hud.saunfrdvUnlocked && (
+                <span className="px-1 bg-orange-950/90 border border-orange-500/80 text-orange-200">
+                  PARTS {hud.weaponParts}
+                </span>
+              )}
+              {hud.curseActive && (
+                <span className="px-1 bg-rose-950 border border-rose-400 text-rose-200 animate-pulse">
+                  MARKED · TOUCH ICE PILLAR!
+                </span>
+              )}
               {hud.boosts.speedTimer > 0 && (
                 <span className="px-1 bg-sky-950 border border-sky-400 text-sky-200">
                   SPD {Math.ceil(hud.boosts.speedTimer)}s
@@ -329,7 +350,7 @@ export function GameHud({
           </div>
         </div>
 
-        {/* Boss Bar + Transient Banner cleanly below Top Bar with zero overlap */}
+        {/* Boss Bar, Campaign Objective & Transient Banner cleanly below Top Bar */}
         <div className="mx-auto flex flex-col items-center gap-1.5 pointer-events-none w-[92vw] max-w-md">
           {hud.isBossWave && hud.bossName && (
             <div className="w-full ps1-panel px-3 py-1.5 border-rose-500/80" data-testid="boss-hp-bar">
@@ -345,6 +366,21 @@ export function GameHud({
                   style={{ width: `${Math.round(bossHpRatio * 100)}%` }}
                 />
               </div>
+              {hud.bossStatusText && (
+                <div className="mt-1 text-[9px] sm:text-[10px] font-black uppercase tracking-wider text-amber-300 text-center">
+                  {hud.bossStatusText}
+                </div>
+              )}
+            </div>
+          )}
+
+          {hud.objectiveTitle && hud.objectiveProgressText && (
+            <div
+              className="px-3 py-1 bg-slate-950/90 border border-sky-400/75 text-[10px] sm:text-[11px] font-black tracking-wider uppercase text-sky-200 flex items-center gap-2 tabular-nums"
+              data-testid="objective-hud"
+            >
+              <span>{hud.objectiveTitle}</span>
+              <span className="text-amber-300">{hud.objectiveProgressText}</span>
             </div>
           )}
 
@@ -424,7 +460,7 @@ export function GameHud({
         {/* BOTTOM HUD: Owned Arsenal Strip + Active Weapon Moveset */}
         {!hud.touchControlsEnabled && (
           <div className="flex flex-col items-center gap-1.5">
-            {hud.ownedWeapons.length > 1 && (
+            {(hud.ownedWeapons.length > 1 || hud.saunfrdvUnlocked) && (
               <div className="pointer-events-auto flex flex-wrap justify-center gap-1.5 max-w-[95vw]">
                 {hud.ownedWeapons.map((wId, idx) => {
                   const active = wId === hud.weaponId;
@@ -450,6 +486,27 @@ export function GameHud({
                     </button>
                   );
                 })}
+                {hud.saunfrdvUnlocked && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-saunfrdv-slot"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectWeapon('saunfrdv');
+                    }}
+                    className={`flex items-center gap-1.5 px-2 py-1 border-2 text-[10px] font-black uppercase cursor-pointer ${
+                      hud.weaponId === 'saunfrdv'
+                        ? 'bg-emerald-950 border-emerald-400 text-emerald-200'
+                        : 'bg-slate-950/90 border-emerald-700/80 text-emerald-300 hover:border-emerald-400'
+                    }`}
+                    title="Equip SaunFRDV Relic (4)"
+                  >
+                    <span className="text-emerald-400">4</span>
+                    <WeaponIcon weaponId="saunfrdv" className="w-4 h-4" />
+                    <span className="hidden sm:inline">SaunFRDV</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -468,7 +525,7 @@ export function GameHud({
               </div>
 
               <div className="flex items-center gap-3">
-                <div className="min-w-[88px]">
+                <div className="min-w-[84px]">
                   <div className="flex justify-between text-[10px] font-bold uppercase text-slate-300">
                     <span>[LMB] {weapon.primary.name}</span>
                   </div>
@@ -480,7 +537,7 @@ export function GameHud({
                   </div>
                 </div>
 
-                <div className="min-w-[92px]">
+                <div className="min-w-[88px]">
                   <div className="flex justify-between text-[10px] font-bold uppercase text-slate-300">
                     <span>[RMB] {weapon.secondary.name}</span>
                   </div>
@@ -492,7 +549,23 @@ export function GameHud({
                   </div>
                 </div>
 
-                <div className="min-w-[74px] hidden sm:block">
+                <div className="min-w-[66px] hidden sm:block" data-testid="hud-parry">
+                  <div
+                    className={`text-[10px] font-bold uppercase tabular-nums ${
+                      hud.isParrying ? 'text-yellow-300' : 'text-slate-300'
+                    }`}
+                  >
+                    [F] Parry
+                  </div>
+                  <div className="mt-1 h-2 bg-slate-950 border border-slate-700">
+                    <div
+                      className={`h-full ${hud.isParrying ? 'bg-yellow-300' : 'bg-yellow-500'}`}
+                      style={{ width: `${Math.round((1 - hud.parryCooldownRatio) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="min-w-[70px] hidden sm:block">
                   <div className="text-[10px] font-bold uppercase text-slate-300 tabular-nums">
                     [SPC] Dash {hud.maxDashCharges > 1 ? `x${hud.dashCharges}` : ''}
                   </div>

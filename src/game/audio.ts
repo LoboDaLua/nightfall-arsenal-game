@@ -242,7 +242,44 @@ class SoundEngine {
         this.playTone(secondary ? 640 : 880, secondary ? 320 : 1420, 0.14, 'triangle', 0.13);
         this.playNoise(0.1, 2900, 1.8, 0.12);
         break;
+      case 'saunfrdv':
+        if (secondary) {
+          this.playNoise(0.28, 1800, 0.9, 0.28);
+          this.playTone(880, 180, 0.28, 'sawtooth', 0.22);
+          this.playTone(1320, 440, 0.22, 'square', 0.14, 0.03);
+        } else {
+          this.playNoise(0.14, 2100, 1.1, 0.22);
+          this.playTone(680, 210, 0.14, 'sawtooth', 0.16);
+        }
+        break;
     }
+  }
+
+  public playParrySuccess(): void {
+    this.playTone(1046, 1568, 0.14, 'triangle', 0.2);
+    this.playTone(1568, 2093, 0.16, 'sine', 0.14, 0.03);
+    this.playNoise(0.1, 3800, 2.5, 0.15);
+  }
+
+  public playRitualStep(ignite = false): void {
+    if (ignite) {
+      this.playNoise(0.36, 900, 0.8, 0.26);
+      this.playTone(220, 660, 0.34, 'sawtooth', 0.16);
+    } else {
+      this.playTone(392, 587, 0.14, 'sine', 0.12);
+      this.playTone(587, 784, 0.16, 'triangle', 0.09, 0.05);
+    }
+  }
+
+  public playForgeHammer(): void {
+    this.playNoise(0.12, 3200, 2.2, 0.18);
+    this.playTone(880, 320, 0.16, 'square', 0.16);
+    this.playTone(1320, 640, 0.12, 'triangle', 0.12, 0.02);
+  }
+
+  public playIceShatter(): void {
+    this.playNoise(0.22, 4200, 1.4, 0.22);
+    this.playTone(1480, 420, 0.18, 'triangle', 0.15);
   }
 
   public playHit(weakPoint: boolean, armored: boolean): void {

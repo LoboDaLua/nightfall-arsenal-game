@@ -6,7 +6,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
 import { GameEngine } from './game/GameEngine';
 import { BASE_PLAYER_MAX_HP, MAPS, createDefaultCustomization } from './game/rules';
-import type { CharacterCustomization, HudSnapshot } from './game/types';
+import type { CharacterCustomization, HudSnapshot, MapId } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   screen: 'title',
@@ -32,6 +32,8 @@ const INITIAL_HUD: HudSnapshot = {
   bossName: null,
   bossHp: 0,
   bossMaxHp: 0,
+  bossStatusText: null,
+  satanPart: 1,
   combo: 0,
   weaponId: 'sword',
   ownedWeapons: ['sword'],
@@ -48,6 +50,8 @@ const INITIAL_HUD: HudSnapshot = {
   dashCooldownRatio: 0,
   dashCharges: 1,
   maxDashCharges: 1,
+  parryCooldownRatio: 0,
+  isParrying: false,
   isBlocking: false,
   boosts: {
     speedTimer: 0,
@@ -55,6 +59,13 @@ const INITIAL_HUD: HudSnapshot = {
     shieldTimer: 0,
   },
   rushStacks: 0,
+  violencePoints: 0,
+  weaponParts: 0,
+  saunfrdvUnlocked: false,
+  saunfrdvOvercharge: 0,
+  curseActive: false,
+  objectiveTitle: null,
+  objectiveProgressText: null,
   elapsedSeconds: 0,
   activeEnemyCount: 0,
   bannerText: null,
@@ -104,7 +115,10 @@ export default function App() {
     engineRef.current = engine;
 
     if (autostart) {
-      engine.startNewRun();
+      const mapParam = Number(params.get('map'));
+      const startMapId =
+        mapParam >= 1 && mapParam <= 5 ? (Math.floor(mapParam) as MapId) : 1;
+      engine.startNewRun(startMapId);
     }
 
     return () => {
@@ -151,6 +165,7 @@ export default function App() {
           onMove={(x, z) => engineRef.current?.setTouchMove(x, z)}
           onPrimary={() => engineRef.current?.triggerPrimary()}
           onSecondary={() => engineRef.current?.triggerSecondary()}
+          onParry={() => engineRef.current?.triggerParry()}
           onDash={() => engineRef.current?.triggerDash()}
           onUsePotion={() => engineRef.current?.usePotion()}
           onCycleWeapon={() => engineRef.current?.cycleWeapon(1)}

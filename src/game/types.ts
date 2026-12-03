@@ -34,7 +34,8 @@ export type WeaponId =
   | 'frostbrand'
   | 'cursed_censer'
   | 'runic_gauntlets'
-  | 'starfire_bow';
+  | 'starfire_bow'
+  | 'saunfrdv';
 
 export type WearableId =
   | 'sunfire_aegis'
@@ -47,6 +48,7 @@ export type WearableId =
   | 'iceborn_gauntlet';
 
 export type EnemyKind =
+  // Legacy / Shared archetypes
   | 'zombie_sword'
   | 'zombie_club'
   | 'zombie_bomber'
@@ -77,17 +79,68 @@ export type EnemyKind =
   | 'robot_sniper'
   | 'robot_pyro'
   | 'robot_tesla'
+  // Map 1: Ritual Grounds
+  | 'cultist_dagger'
+  | 'cultist_empowered'
+  | 'rat_swarm'
+  | 'crow_flock'
+  | 'scorpion'
+  | 'plague_frog'
+  | 'wolf'
+  | 'possessed_deer'
+  | 'wild_boar'
+  | 'phantom_fox'
+  | 'dire_capybara'
+  | 'possessed_skeleton'
+  | 'panther'
+  | 'alligator'
+  | 'tempter'
+  | 'demon_dog'
+  | 'evil_spirit'
+  // Map 2: Limbo
+  | 'cult_spirit'
+  | 'angered_spirit'
+  | 'vengeful_spirit'
+  | 'stone_construct'
+  | 'bone_construct'
+  // Map 3: Violence
+  | 'tree_mimic'
+  | 'animal_demon'
+  | 'demon_lord'
+  | 'demon_suicider'
+  | 'demon_tyrant'
+  // Map 4: Treachery
+  | 'frost_undead'
+  | 'frost_traitor'
+  | 'ice_mimic'
+  | 'frost_beast'
+  | 'bitter_spirit'
+  | 'wailing_shade'
+  | 'frost_tempter'
+  | 'frost_suicider'
+  | 'frost_tyrant'
+  | 'oathbreaker'
+  | 'high_demon'
+  // Map 5: Satan Gauntlet Elite
+  | 'anchor_lord'
+  // Bosses
   | 'boss_zombie'
   | 'boss_hellhound'
+  | 'boss_guardian'
   | 'boss_golem'
+  | 'boss_dragon'
   | 'boss_skeleton3'
+  | 'boss_cain'
   | 'boss_satan';
 
 export type PickupKind =
   | 'potion'
   | 'boost_speed'
   | 'boost_rage'
-  | 'boost_shield';
+  | 'boost_shield'
+  | 'weapon_part'
+  | 'soul_shard'
+  | 'exit_key';
 
 export type GenderOption = 'male' | 'female' | 'neuter';
 
@@ -142,12 +195,20 @@ export interface UpgradeNodeSpec {
   accentHex: string;
 }
 
+export type MapTransitionKind =
+  | 'ritual'
+  | 'labyrinth'
+  | 'forging'
+  | 'ice_seals'
+  | 'satan_gauntlet';
+
 export interface MapSpec {
   id: MapId;
   name: string;
   subtitle: string;
   waves: number;
   isBossOnly: boolean;
+  transitionKind: MapTransitionKind;
   bossKind: EnemyKind;
   bossName: string;
   skyHex: number;
@@ -219,6 +280,16 @@ export interface Vec2 {
   z: number;
 }
 
+export interface ArenaWallRect {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height?: number;
+  gateWave?: number; // If set, solid/closed until clearedWave >= gateWave
+}
+
 export interface ActiveBoostsSnapshot {
   speedTimer: number;
   rageTimer: number;
@@ -230,10 +301,10 @@ export type PedestalRewardItem =
   | { kind: 'wearable'; wearableId: WearableId }
   | { kind: 'upgrade'; upgradeId: UpgradeNodeId };
 
-export type WaveRewardState = 'none' | 'claiming' | 'ready' | 'portal_open';
+export type WaveRewardState = 'none' | 'objective' | 'claiming' | 'ready' | 'portal_open';
 
 export interface NearbyInteractableSnapshot {
-  kind: 'pedestal' | 'chest' | 'shrine' | 'next_wave' | 'portal';
+  kind: 'pedestal' | 'chest' | 'shrine' | 'next_wave' | 'portal' | 'objective';
   title: string;
   subtitle: string;
   badge?: string;
@@ -266,6 +337,8 @@ export interface HudSnapshot {
   bossName: string | null;
   bossHp: number;
   bossMaxHp: number;
+  bossStatusText: string | null;
+  satanPart: number;
   combo: number;
   weaponId: WeaponId;
   ownedWeapons: WeaponId[];
@@ -282,9 +355,18 @@ export interface HudSnapshot {
   dashCooldownRatio: number;
   dashCharges: number;
   maxDashCharges: number;
+  parryCooldownRatio: number;
+  isParrying: boolean;
   isBlocking: boolean;
   boosts: ActiveBoostsSnapshot;
   rushStacks: number;
+  violencePoints: number;
+  weaponParts: number;
+  saunfrdvUnlocked: boolean;
+  saunfrdvOvercharge: number;
+  curseActive: boolean;
+  objectiveTitle: string | null;
+  objectiveProgressText: string | null;
   elapsedSeconds: number;
   activeEnemyCount: number;
   bannerText: string | null;

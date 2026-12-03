@@ -297,6 +297,14 @@ export function WeaponIcon({ weaponId, className = 'w-8 h-8' }: WeaponIconProps)
           <path d="M17 9.5L21 12L17 14.5Z" fill="#fde047" stroke="#05070e" strokeWidth="1.2" />
         </svg>
       );
+    case 'saunfrdv':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path d="M2 10H22V13.5H11L9 19H5L7 13.5H2V10Z" fill="#10b981" stroke="#05070e" strokeWidth="1.5" />
+          <rect x="7" y="7" width="9" height="3" fill="#fde047" stroke="#05070e" strokeWidth="1.2" />
+          <circle cx="15.5" cy="11.8" r="1.6" fill="#6ee7b7" />
+        </svg>
+      );
   }
 }
 
