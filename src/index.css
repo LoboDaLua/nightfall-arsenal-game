@@ -31,31 +31,34 @@
 }
 
 .ps1-panel {
-  background-color: rgba(10, 14, 26, 0.88);
-  border: 2px solid #3c4b6e;
+  background: linear-gradient(135deg, rgba(14, 11, 9, 0.96) 0%, rgba(24, 18, 14, 0.94) 100%);
+  border: 2px solid #8d7348;
+  border-image: linear-gradient(to bottom, #d4af37, #654e22) 1;
   box-shadow:
-    inset 0 1px 0 rgba(164, 194, 244, 0.18),
-    0 4px 0 #04060d,
-    0 10px 24px rgba(0, 0, 0, 0.65);
+    inset 0 1px 2px rgba(212, 175, 55, 0.35),
+    0 4px 0 rgba(4, 3, 2, 0.9),
+    0 12px 28px rgba(0, 0, 0, 0.85);
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
 }
 
 .ps1-button {
-  background-color: #19223a;
-  border: 2px solid #6b84b8;
+  background: linear-gradient(to bottom, #2d231b 0%, #15100c 100%);
+  border: 2px solid #a3854b;
   box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.16),
-    0 4px 0 #070a14;
-  transition: transform 90ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
+    inset 0 1px 1px rgba(255, 220, 130, 0.35),
+    0 4px 0 rgba(3, 2, 2, 0.95);
+  transition: transform 90ms ease-out, filter 120ms ease-out;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
 }
 
 .ps1-button:hover:not(:disabled) {
-  background-color: #243154;
-  border-color: #9eb8eb;
+  filter: brightness(1.25);
+  border-color: #f3e5ab;
 }
 
 .ps1-button:active:not(:disabled) {
   transform: translateY(2px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 2px 0 #070a14;
+    inset 0 1px 1px rgba(255, 220, 130, 0.2),
+    0 2px 0 rgba(3, 2, 2, 0.95);
 }
