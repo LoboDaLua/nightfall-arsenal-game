@@ -165,6 +165,23 @@ function makeGothicBook(coverMaterial: THREE.Material, pageMaterial: THREE.Mater
   return book;
 }
 
+function makeLanternCage(radius: number, height: number, material: THREE.Material): THREE.Group {
+  const cage = new THREE.Group();
+  for (const y of [-height / 2, height / 2]) {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.035, 4, 6), material);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = y;
+    cage.add(rim);
+  }
+  for (let i = 0; i < 6; i++) {
+    const angle = i * Math.PI / 3;
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, height, 4), material);
+    bar.position.set(Math.sin(angle) * radius, 0, Math.cos(angle) * radius);
+    cage.add(bar);
+  }
+  return cage;
+}
+
 export function createContactShadow(textures: ProceduralTextures, radius = 0.9): THREE.Mesh {
   const geo = new THREE.CircleGeometry(radius, 12);
   geo.rotateX(-Math.PI / 2);
@@ -1103,10 +1120,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
 
     const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.16, 0.24), boneMat);
     pelvis.position.y = 0.56;
-    const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.56, 5), boneMat);
-    legL.position.set(-0.14, 0.28, 0);
-    const legR = legL.clone();
-    legR.position.x = 0.14;
+    updateAnimation = addBipedLegs(bodyGroup, boneMat, 0.14, 0.56, 0.06);
     const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.64, 5), boneMat);
     spine.position.y = 0.92;
     const ribs = new THREE.Group();
@@ -1161,7 +1175,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       bodyGroup.add(laserLine);
     }
 
-    bodyGroup.add(pelvis, legL, legR, spine, ribs, weaponArm);
+    bodyGroup.add(pelvis, spine, ribs, weaponArm);
     root.add(createContactShadow(textures, 0.78 * scale));
   } else if (kind === 'imp' || kind === 'magma_imp' || kind === 'ash_gargoyle') {
     const isMagma = kind === 'magma_imp';
@@ -1531,7 +1545,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     const ironMat = makeMat({ color: 0x1e293b, roughness: 0.45, metalness: 0.72 });
     const glowMat = makeMat({ color: 0x5eead4, emissive: 0x14b8a6, emissiveIntensity: 1.7 });
     flashables.push(ironMat);
-    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.65, 6, 1, true), ironMat);
+    const cage = makeLanternCage(0.32, 0.65, ironMat);
     cage.position.y = 1.25;
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.28, 6), ironMat);
     cap.position.y = 1.7;
@@ -2307,11 +2321,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     if (isBone) {
       const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.22, 0.3), mat);
       pelvis.position.y = 0.56;
-      for (const sx of [-0.18, 0.18]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.56, 5), mat);
-        leg.position.set(sx, 0.28, 0);
-        bodyGroup.add(leg);
-      }
+      updateAnimation = addBipedLegs(bodyGroup, mat, 0.18, 0.56, 0.08);
       const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.76, 5), mat);
       spine.position.y = 1.02;
       for (let r = 0; r < 3; r++) {
@@ -2331,8 +2341,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       weaponArm.add(xbow);
       bodyGroup.add(pelvis, spine, skull, eyes, weaponArm);
     } else {
-      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.56, 0.4), mat);
-      legs.position.y = 0.28;
+      updateAnimation = addBipedLegs(bodyGroup, mat, 0.2, 0.56, 0.19);
       const chest = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 0), mat);
       chest.position.y = 1.08;
       const shieldFront = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.88, 0.22), mat);
@@ -2345,7 +2354,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       const fist = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.72, 0.34), mat);
       fist.position.set(0, -0.18, 0.16);
       weaponArm.add(fist);
-      bodyGroup.add(legs, chest, shieldFront, coreWeakPoint, head, weaponArm);
+      bodyGroup.add(chest, shieldFront, coreWeakPoint, head, weaponArm);
     }
     root.add(createContactShadow(textures, 1.12));
   } else if (kind === 'tree_mimic' || kind === 'ice_mimic') {
@@ -2813,7 +2822,7 @@ export function createGuardianLanternMesh(): THREE.Group {
   const g = new THREE.Group();
   const ironMat = makeMat({ color: 0x1e293b, roughness: 0.4, metalness: 0.75 });
   const glowMat = makeMat({ color: 0x5eead4, emissive: 0x14b8a6, emissiveIntensity: 1.9 });
-  const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.36, 0.95, 6, 1, true), ironMat);
+  const cage = makeLanternCage(0.45, 0.95, ironMat);
   cage.position.y = 0.75;
   const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), glowMat);
   flame.position.y = 0.75;

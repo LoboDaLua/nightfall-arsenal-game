@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createChestMesh, createEnemyRig, createMapArena, createPedestalMesh, createPlayerRig, createWeaponMesh } from './models';
+import { createChestMesh, createEnemyRig, createGuardianLanternMesh, createMapArena, createPedestalMesh, createPlayerRig, createWeaponMesh } from './models';
 import { ENEMY_ARCHETYPES, WEAPONS } from './rules';
 import type { EnemyKind, WeaponId } from './types';
 import type { ProceduralTextures } from './textures';
@@ -79,7 +79,8 @@ test('procedural player customization and enemy gaits remain functional', () => 
   assert.ok(player.cloakTail.geometry instanceof THREE.ExtrudeGeometry);
 
   for (const kind of [
-    'zombie_sword', 'spider', 'wolf', 'cinder_hound', 'hell_knight', 'obsidian_sentinel',
+    'zombie_sword', 'skeleton', 'skeleton_archer', 'boss_skeleton3', 'stone_construct', 'bone_construct',
+    'spider', 'wolf', 'cinder_hound', 'hell_knight', 'obsidian_sentinel',
     'demon_tyrant', 'demon_suicider', 'boss_golem', 'boss_guardian', 'boss_cain',
     'boss_hellhound', 'boss_dragon', 'boss_satan',
   ] as const) {
@@ -146,5 +147,19 @@ test('procedural mimics retain their camouflage reveal and bosses their weak poi
     const rig = createEnemyRig(kind, testTextures());
     assert.ok(rig.coreWeakPoint, kind);
     assert.equal(rig.coreWeakPoint.parent, rig.bodyGroup, kind);
+  }
+});
+
+test('lantern flames are visible through the cage bars', () => {
+  const lanterns = [
+    { root: createGuardianLanternMesh(), height: 0.75 },
+    { root: createEnemyRig('wisp_lantern', testTextures()).bodyGroup, height: 1.25 },
+  ];
+  for (const { root, height } of lanterns) {
+    root.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster(new THREE.Vector3(0.1, height, 2), new THREE.Vector3(0, 0, -1));
+    const hit = ray.intersectObjects(root.children, true)[0]?.object;
+    assert.ok(hit instanceof THREE.Mesh);
+    assert.ok(hit.geometry instanceof THREE.OctahedronGeometry);
   }
 });
