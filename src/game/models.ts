@@ -47,6 +47,73 @@ function makeTatteredRobe(topRadius: number, bottomRadius: number, height: numbe
   return geometry;
 }
 
+function makeWing(width: number, height: number, membrane: THREE.Material, bone: THREE.Material): THREE.Group {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(width * 0.35, height * 0.45);
+  shape.lineTo(width, height * 0.8);
+  shape.lineTo(width * 0.78, height * 0.05);
+  shape.lineTo(width * 0.62, height * 0.2);
+  shape.lineTo(width * 0.46, -height * 0.18);
+  shape.lineTo(width * 0.3, -height * 0.03);
+  shape.lineTo(width * 0.14, -height * 0.34);
+  shape.closePath();
+  const wing = new THREE.Group();
+  wing.add(new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.035, bevelEnabled: false }), membrane));
+  for (const [x, y] of [[1, 0.8], [0.62, 0.2], [0.3, -0.03]]) {
+    const end = new THREE.Vector3(width * x, height * y, 0.065);
+    const start = new THREE.Vector3(0, 0, 0.065);
+    const direction = end.clone().sub(start);
+    const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.032, direction.length(), 4), bone);
+    rib.position.copy(start).add(end).multiplyScalar(0.5);
+    rib.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    wing.add(rib);
+  }
+  return wing;
+}
+
+function makeBlade(width: number, length: number, thickness: number, chipped = false): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, 0);
+  shape.lineTo(width / 2, 0);
+  shape.lineTo(width / 2, length * 0.53);
+  if (chipped) {
+    shape.lineTo(width * 0.25, length * 0.6);
+    shape.lineTo(width / 2, length * 0.65);
+  }
+  shape.lineTo(width * 0.43, length * 0.82);
+  shape.lineTo(0, length);
+  shape.lineTo(-width * 0.43, length * 0.82);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+  geometry.rotateX(Math.PI / 2);
+  geometry.translate(0, thickness / 2, 0);
+  return geometry;
+}
+
+function addQuadrupedLegs(
+  body: THREE.Group, material: THREE.Material, spread: number, depth: number, height: number, radius: number,
+): (dt: number, moving: boolean) => void {
+  const geometry = new THREE.CylinderGeometry(radius, radius * 0.75, height, 5);
+  geometry.translate(0, -height / 2, 0);
+  const legs: THREE.Mesh[] = [];
+  for (const [x, z] of [[-spread, depth], [spread, depth], [-spread, -depth], [spread, -depth]]) {
+    const leg = new THREE.Mesh(geometry, material);
+    leg.position.set(x, height, z);
+    body.add(leg);
+    legs.push(leg);
+  }
+  let gait = 0;
+  return (dt, moving) => {
+    if (moving) gait += dt * 7;
+    legs.forEach((leg, index) => {
+      const diagonal = index === 0 || index === 3 ? 1 : -1;
+      const target = moving ? Math.sin(gait) * 0.38 * diagonal : 0;
+      leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, target, 10, dt);
+    });
+  };
+}
+
 export function createContactShadow(textures: ProceduralTextures, radius = 0.9): THREE.Mesh {
   const geo = new THREE.CircleGeometry(radius, 12);
   geo.rotateX(-Math.PI / 2);
@@ -93,13 +160,9 @@ export function createWeaponMesh(id: WeaponId): THREE.Group {
     grip.position.z = 0.14;
     const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.09), darkIronMat);
     guard.position.z = 0.32;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 1.05), steelMat);
-    blade.position.z = 0.86;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.24, 4), steelMat);
-    tip.rotation.x = Math.PI / 2;
-    tip.rotation.y = Math.PI / 4;
-    tip.position.z = 1.49;
-    group.add(grip, guard, blade, tip);
+    const blade = new THREE.Mesh(makeBlade(0.16, 1.25, 0.04, true), steelMat);
+    blade.position.z = 0.34;
+    group.add(grip, guard, blade);
   } else if (id === 'club') {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.72, 6), woodMat);
     shaft.rotation.x = Math.PI / 2;
@@ -248,8 +311,8 @@ export function createWeaponMesh(id: WeaponId): THREE.Group {
     const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.04, 8), woodMat);
     tsuba.rotation.x = Math.PI / 2;
     tsuba.position.z = 0.35;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 1.24), glowEdge);
-    blade.position.z = 0.98;
+    const blade = new THREE.Mesh(makeBlade(0.1, 1.24, 0.06), glowEdge);
+    blade.position.z = 0.36;
     group.add(hilt, tsuba, blade);
   } else if (id === 'halberd') {
     const runeMat = makeMat({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.65, roughness: 0.25 });
@@ -306,13 +369,9 @@ export function createWeaponMesh(id: WeaponId): THREE.Group {
     grip.position.z = 0.18;
     const guard = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.1, 0.14), darkIronMat);
     guard.position.z = 0.42;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 1.48), magmaEdge);
-    blade.position.z = 1.18;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.36, 4), magmaEdge);
-    tip.rotation.x = Math.PI / 2;
-    tip.rotation.y = Math.PI / 4;
-    tip.position.z = 2.08;
-    group.add(grip, guard, blade, tip);
+    const blade = new THREE.Mesh(makeBlade(0.3, 1.78, 0.06, true), magmaEdge);
+    blade.position.z = 0.44;
+    group.add(grip, guard, blade);
   } else if (id === 'arcane_staff') {
     const arcaneMat = makeMat({ color: 0xc084fc, emissive: 0x9333ea, emissiveIntensity: 1.2, roughness: 0.2 });
     const goldMat = makeMat({ color: 0xfacc15, roughness: 0.3, metalness: 0.8 });
@@ -359,13 +418,9 @@ export function createWeaponMesh(id: WeaponId): THREE.Group {
     grip.position.z = 0.15;
     const guard = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.09, 0.11), iceMat);
     guard.position.z = 0.35;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.045, 1.15), iceMat);
-    blade.position.z = 0.95;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.28, 4), iceMat);
-    tip.rotation.x = Math.PI / 2;
-    tip.rotation.y = Math.PI / 4;
-    tip.position.z = 1.64;
-    group.add(grip, guard, blade, tip);
+    const blade = new THREE.Mesh(makeBlade(0.18, 1.42, 0.045, true), iceMat);
+    blade.position.z = 0.37;
+    group.add(grip, guard, blade);
   } else if (id === 'cursed_censer') {
     const bronzeMat = makeMat({ color: 0x92400e, roughness: 0.45, metalness: 0.72 });
     const blightMat = makeMat({ color: 0x4ade80, emissive: 0x16a34a, emissiveIntensity: 1.35, roughness: 0.2 });
@@ -1075,9 +1130,10 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
 
     const scale = isGarg ? 1.12 : 0.88;
     bodyGroup.scale.setScalar(scale);
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.32), skinMat);
+    const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), skinMat);
+    torso.scale.set(0.85, 1.15, 0.8);
     torso.position.y = 0.96;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, 0.3), skinMat);
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.23, 0), skinMat);
     head.position.set(0, 1.4, 0.06);
     const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.28, 4), glowMat);
     hornL.position.set(-0.14, 1.62, 0.04);
@@ -1086,25 +1142,46 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     hornR.position.x = 0.14;
     hornR.rotation.z = -0.3;
     const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.04), glowMat);
-    eyes.position.set(0, 1.42, 0.22);
+    eyes.position.set(0, 1.43, 0.265);
+    const mouthMat = makeMat({ color: 0x160a10, roughness: 0.9 });
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.04), mouthMat);
+    mouth.position.set(0, 1.32, 0.25);
+    const legs: THREE.Mesh[] = [];
+    const legGeo = new THREE.CylinderGeometry(0.075, 0.05, 0.48, 5);
+    legGeo.translate(0, -0.24, 0);
+    for (const x of [-0.13, 0.13]) {
+      const leg = new THREE.Mesh(legGeo, skinMat);
+      leg.position.set(x, 0.66, 0);
+      bodyGroup.add(leg);
+      legs.push(leg);
+    }
+    let gait = 0;
+    updateAnimation = (dt, moving) => {
+      if (moving) gait += dt * 9;
+      legs.forEach((leg, index) => {
+        const target = moving ? Math.sin(gait) * (index === 0 ? 0.5 : -0.5) : 0;
+        leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, target, 12, dt);
+      });
+    };
 
     wingGroup = new THREE.Group();
     wingGroup.position.set(0, 1.05, -0.18);
-    const wingGeo = new THREE.BoxGeometry(0.65, 0.42, 0.06);
-    const wL = new THREE.Mesh(wingGeo, skinMat);
-    wL.position.set(-0.42, 0.08, -0.05);
-    wL.rotation.y = 0.35;
-    const wR = new THREE.Mesh(wingGeo, skinMat);
-    wR.position.set(0.42, 0.08, -0.05);
-    wR.rotation.y = -0.35;
-    wingGroup.add(wL, wR);
+    for (const side of [-1, 1]) {
+      const wing = makeWing(0.88, 0.65, skinMat, skinMat);
+      wing.scale.x = side;
+      wing.rotation.y = side * -0.3;
+      wingGroup.add(wing);
+    }
 
     weaponArm.position.set(0.32, 1.05, 0.1);
     const claw = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.36, 4), glowMat);
     claw.rotation.x = Math.PI / 2;
     weaponArm.add(claw);
 
-    bodyGroup.add(torso, head, hornL, hornR, eyes, wingGroup, weaponArm);
+    const freeArm = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.44, 5), skinMat);
+    freeArm.position.set(-0.3, 0.99, 0.04);
+    freeArm.rotation.z = -0.3;
+    bodyGroup.add(torso, head, hornL, hornR, eyes, mouth, freeArm, wingGroup, weaponArm);
     root.add(createContactShadow(textures, 0.72));
   } else if (kind === 'hell_knight' || kind === 'abyss_brute') {
     const isAbyss = kind === 'abyss_brute';
@@ -1232,25 +1309,27 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     const emberMat = makeMat({ color: 0xff5500, emissive: 0xea580c, emissiveIntensity: 1.5 });
     flashables.push(furMat);
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.7, 1.45), furMat);
+    const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.67, 0), furMat);
+    torso.scale.set(0.85, 0.78, 1.3);
     torso.position.set(0, 0.75, 0);
     const mane = new THREE.Mesh(new THREE.ConeGeometry(0.65, 0.7, 6), emberMat);
     mane.rotation.x = Math.PI / 2;
     mane.position.set(0, 0.88, 0.55);
 
-    const legGeo = new THREE.BoxGeometry(0.22, 0.65, 0.24);
-    for (const [lx, lz] of [[-0.32, 0.5], [0.32, 0.5], [-0.32, -0.5], [0.32, -0.5]]) {
-      const leg = new THREE.Mesh(legGeo, furMat);
-      leg.position.set(lx, 0.32, lz);
-      bodyGroup.add(leg);
-    }
+    updateAnimation = addQuadrupedLegs(bodyGroup, furMat, 0.32, 0.5, 0.65, 0.12);
 
     for (const hx of [-0.34, 0, 0.34]) {
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.48), furMat);
+      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), furMat);
+      head.scale.set(0.8, 0.8, 1.2);
       head.position.set(hx, hx === 0 ? 1.12 : 0.96, 0.95);
       const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.05), emberMat);
       eyes.position.set(hx, head.position.y + 0.04, 1.2);
-      bodyGroup.add(head, eyes);
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.08, 0.28), emberMat);
+      jaw.position.set(hx, head.position.y - 0.12, 1.14);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.27, 4), furMat);
+      horn.position.set(hx, head.position.y + 0.23, 0.9);
+      horn.rotation.x = -0.35;
+      bodyGroup.add(head, eyes, jaw, horn);
     }
 
     bodyGroup.add(torso, mane, weaponArm);
@@ -1293,14 +1372,49 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     const fireMat = makeMat({ color: 0xf97316, emissive: 0xef4444, emissiveIntensity: 1.75 });
     flashables.push(skinMat, obsidianMat);
 
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.66, 0.36), obsidianMat);
-    legs.position.y = 0.33;
+    const legs: THREE.Mesh[] = [];
+    const legGeo = new THREE.CylinderGeometry(0.16, 0.12, 0.66, 5);
+    legGeo.translate(0, -0.33, 0);
+    for (const x of [-0.2, 0.2]) {
+      const leg = new THREE.Mesh(legGeo, obsidianMat);
+      leg.position.set(x, 0.66, 0);
+      const hoof = new THREE.Mesh(new THREE.DodecahedronGeometry(0.15, 0), obsidianMat);
+      hoof.scale.set(1, 0.65, 1.4);
+      hoof.position.set(0, -0.59, 0.08);
+      leg.add(hoof);
+      bodyGroup.add(leg);
+      legs.push(leg);
+    }
+    let gait = 0;
+    updateAnimation = (dt, moving) => {
+      if (moving) gait += dt * 4.5;
+      legs.forEach((leg, index) => {
+        const target = moving ? Math.sin(gait) * (index === 0 ? 0.28 : -0.28) : 0;
+        leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, target, 8, dt);
+      });
+    };
     const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.36, 0.92, 6), skinMat);
     chest.position.y = 1.05;
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.38, 0.36), skinMat);
     head.position.set(0, 1.66, 0.04);
     const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.06), fireMat);
     eyes.position.set(0, 1.68, 0.23);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.18), obsidianMat);
+    jaw.position.set(0, 1.53, 0.21);
+    const sternum = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), fireMat);
+    sternum.scale.set(0.75, 1.4, 0.4);
+    sternum.position.set(0, 1.1, 0.44);
+    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.17, 0.75, 5), skinMat);
+    armL.position.set(-0.58, 1.12, 0);
+    armL.rotation.z = -0.2;
+    const claw = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), obsidianMat);
+    claw.position.set(-0.67, 0.75, 0.05);
+    for (const x of [-0.68, -0.57]) {
+      const talon = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.2, 4), fireMat);
+      talon.rotation.z = Math.PI;
+      talon.position.set(x, 0.57, 0.12);
+      bodyGroup.add(talon);
+    }
 
     // Towering curved horns
     for (const sx of [-1, 1]) {
@@ -1317,14 +1431,11 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     wingGroup = new THREE.Group();
     wingGroup.position.set(0, 1.28, -0.24);
     for (const sx of [-1, 1]) {
-      const wingFrame = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.75, 0.07), obsidianMat);
-      wingFrame.position.set(sx * 0.78, 0.22, -0.06);
-      wingFrame.rotation.y = sx * -0.35;
-      wingFrame.rotation.z = sx * 0.22;
-      const wingMembrane = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.56, 0.04), fireMat);
-      wingMembrane.position.copy(wingFrame.position);
-      wingMembrane.rotation.copy(wingFrame.rotation);
-      wingGroup.add(wingFrame, wingMembrane);
+      const wing = makeWing(1.55, 1.15, skinMat, obsidianMat);
+      wing.scale.x = sx;
+      wing.rotation.y = sx * -0.35;
+      wing.rotation.z = sx * 0.12;
+      wingGroup.add(wing);
     }
 
     // Giant Hellfire Trident
@@ -1342,7 +1453,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     }
     weaponArm.add(shaft, crossbar);
 
-    bodyGroup.add(legs, chest, head, eyes, wingGroup, weaponArm);
+    bodyGroup.add(chest, head, eyes, jaw, sternum, armL, claw, wingGroup, weaponArm);
     specialPart = new THREE.Group();
     const shieldSphere = new THREE.Mesh(
       new THREE.IcosahedronGeometry(1.55, 1),
@@ -1387,7 +1498,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       emissiveIntensity: 1.45,
     });
     flashables.push(robeMat);
-    const robe = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.4, 7), robeMat);
+    const robe = new THREE.Mesh(makeTatteredRobe(0.2, 0.5, 1.4), robeMat);
     robe.position.y = 0.78;
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), robeMat);
     head.position.set(0, 1.56, 0.04);
@@ -1425,7 +1536,8 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     const furMat = makeMat({ color: 0x261210, roughness: 0.78 });
     const emberMat = makeMat({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.5 });
     flashables.push(furMat);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.48, 1.05), furMat);
+    const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 0), furMat);
+    body.scale.set(0.8, 0.75, 1.2);
     body.position.set(0, 0.58, 0);
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.32, 0.46), furMat);
     head.position.set(0, 0.76, 0.65);
@@ -1434,10 +1546,11 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     mane.position.set(0, 0.76, 0.36);
     const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.05), emberMat);
     eyes.position.set(0, 0.82, 0.89);
-    for (const [lx, lz] of [[-0.22, 0.38], [0.22, 0.38], [-0.22, -0.38], [0.22, -0.38]]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.14), furMat);
-      leg.position.set(lx, 0.22, lz);
-      bodyGroup.add(leg);
+    updateAnimation = addQuadrupedLegs(bodyGroup, furMat, 0.22, 0.38, 0.44, 0.08);
+    for (const x of [-0.13, 0.13]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.25, 4), furMat);
+      ear.position.set(x, 1.0, 0.57);
+      bodyGroup.add(ear);
     }
     bodyGroup.add(body, head, mane, eyes, weaponArm);
     root.add(createContactShadow(textures, 0.95));
@@ -1597,7 +1710,7 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       emissiveIntensity: 1.5,
     });
     flashables.push(robeMat);
-    const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.46, 1.38, 7), robeMat);
+    const cloak = new THREE.Mesh(makeTatteredRobe(0.18, 0.46, 1.38), robeMat);
     cloak.position.y = 0.74;
     const cowl = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.48, 6), robeMat);
     cowl.position.y = 1.54;
@@ -2039,8 +2152,8 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       wingGroup = new THREE.Group();
       wingGroup.position.set(0, 1.15, -0.18);
       for (const sx of [-1, 1]) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.48, 0.05), glowMat);
-        wing.position.set(sx * 0.48, 0.1, -0.05);
+        const wing = makeWing(1.0, 0.65, robeMat, glowMat);
+        wing.scale.x = sx;
         wing.rotation.y = sx * -0.35;
         wingGroup.add(wing);
       }
@@ -2182,13 +2295,25 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     trunk.position.y = 0.65;
     const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.12), mawMat);
     eyes.position.set(0, 1.15, 0.42);
+    const mouthMat = makeMat({ color: isIce ? 0x082b3d : 0x1e0808, roughness: 0.95 });
+    const teethMat = makeMat({ color: isIce ? 0xcffafe : 0xb9a899, roughness: 0.7 });
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.05), mouthMat);
+    mouth.position.set(0, 0.65, 0.49);
+    for (const x of [-0.15, 0, 0.15]) {
+      for (const side of [-1, 1]) {
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.15, 4), teethMat);
+        tooth.position.set(x, 0.65 + side * 0.16, 0.53);
+        if (side > 0) tooth.rotation.z = Math.PI;
+        bodyGroup.add(tooth);
+      }
+    }
     const clawL = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.65, 4), bodyMat);
     clawL.rotation.x = Math.PI / 2;
     clawL.position.set(-0.46, 0.95, 0.35);
     const clawR = clawL.clone();
     clawR.position.x = 0.46;
     weaponArm.position.set(0.46, 0.95, 0.12);
-    bodyGroup.add(trunk, eyes, clawL, clawR, weaponArm);
+    bodyGroup.add(trunk, eyes, mouth, clawL, clawR, weaponArm);
 
     // Innocent camouflage mesh shown until triggered
     camouflageMesh = new THREE.Group();
@@ -2291,10 +2416,10 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
         wingGroup = new THREE.Group();
         wingGroup.position.set(0, 1.24, -0.24);
         for (const sx of [-1, 1]) {
-          const wFrame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.06), armorMat);
-          wFrame.position.set(sx * 0.62, 0.14, -0.05);
-          wFrame.rotation.y = sx * -0.3;
-          wingGroup.add(wFrame);
+          const wing = makeWing(1.2, 0.85, armorMat, glowMat);
+          wing.scale.x = sx;
+          wing.rotation.y = sx * -0.3;
+          wingGroup.add(wing);
         }
         bodyGroup.add(wingGroup);
       } else if (isOathbreaker) {
@@ -2377,15 +2502,31 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     const heartMat = makeMat({ color: 0x38bdf8, emissive: 0x06b6d4, emissiveIntensity: 1.9 });
     flashables.push(scaleMat, bellyMat);
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.85, 1.5), scaleMat);
+    const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.72, 0), scaleMat);
+    torso.scale.set(0.95, 0.85, 1.4);
     torso.position.set(0, 0.95, 0);
     const neck = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.62, 0.52), bellyMat);
     neck.position.set(0, 1.48, 0.65);
     neck.rotation.x = 0.28;
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.72), scaleMat);
     head.position.set(0, 1.76, 1.02);
-    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.08), makeMat({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.7 }));
-    eyes.position.set(0, 1.82, 1.28);
+    const eyeMat = makeMat({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.7 });
+    const eyes = new THREE.Group();
+    for (const x of [-0.17, 0.17]) {
+      const eye = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), eyeMat);
+      eye.position.set(x, 1.9, 1.25);
+      eyes.add(eye);
+    }
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.58), bellyMat);
+    jaw.position.set(0, 1.53, 1.08);
+    const toothMat = makeMat({ color: 0xc3b7a3, roughness: 0.8 });
+    for (const x of [-0.17, 0.17]) {
+      for (const z of [0.96, 1.19]) {
+        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.13, 4), toothMat);
+        tooth.position.set(x, 1.65, z);
+        bodyGroup.add(tooth);
+      }
+    }
 
     for (const sx of [-1, 1]) {
       const horn = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.55, 5), scaleMat);
@@ -2397,12 +2538,35 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     wingGroup = new THREE.Group();
     wingGroup.position.set(0, 1.28, -0.15);
     for (const sx of [-1, 1]) {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.85, 0.07), scaleMat);
-      wing.position.set(sx * 0.95, 0.25, -0.1);
+      const wing = makeWing(1.85, 1.2, bellyMat, scaleMat);
+      wing.scale.x = sx;
       wing.rotation.y = sx * -0.35;
-      wing.rotation.z = sx * 0.2;
+      wing.rotation.z = sx * 0.12;
       wingGroup.add(wing);
     }
+
+    const dragonLegs: THREE.Mesh[] = [];
+    const dragonLegGeo = new THREE.CylinderGeometry(0.16, 0.1, 0.78, 5);
+    dragonLegGeo.translate(0, -0.39, 0);
+    for (const [x, z] of [[-0.42, 0.48], [0.42, 0.48], [-0.42, -0.5], [0.42, -0.5]]) {
+      const leg = new THREE.Mesh(dragonLegGeo, scaleMat);
+      leg.position.set(x, 0.78, z);
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.3, 4), bellyMat);
+      claw.rotation.x = Math.PI / 2;
+      claw.position.set(0, -0.7, 0.16);
+      leg.add(claw);
+      bodyGroup.add(leg);
+      dragonLegs.push(leg);
+    }
+    let gait = 0;
+    updateAnimation = (dt, moving) => {
+      if (moving) gait += dt * 5;
+      dragonLegs.forEach((leg, index) => {
+        const diagonal = index === 0 || index === 3 ? 1 : -1;
+        const target = moving ? Math.sin(gait) * 0.28 * diagonal : 0;
+        leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, target, 8, dt);
+      });
+    };
 
     coreWeakPoint = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), heartMat);
     coreWeakPoint.position.set(0, 0.96, 0.8);
@@ -2412,7 +2576,13 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     tail.rotation.x = -Math.PI / 2;
     tail.position.set(0, 0.78, -1.2);
 
-    bodyGroup.add(torso, neck, head, eyes, wingGroup, coreWeakPoint, tail, weaponArm);
+    for (const z of [-0.7, -0.35, 0, 0.35]) {
+      const spine = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.32, 4), bellyMat);
+      spine.position.set(0, 1.55, z);
+      spine.rotation.x = -0.3;
+      bodyGroup.add(spine);
+    }
+    bodyGroup.add(torso, neck, head, jaw, eyes, wingGroup, coreWeakPoint, tail, weaponArm);
     root.add(createContactShadow(textures, 3.5));
   } else {
     // boss_cain: The First Betrayer with glowing Crimson Brow Mark & Jawbone Cleaver

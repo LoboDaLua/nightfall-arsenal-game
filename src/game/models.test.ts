@@ -78,7 +78,7 @@ test('procedural player customization and enemy gaits remain functional', () => 
   assert.equal(player.leftLeg.position.y, 0.6);
   assert.ok(player.cloakTail.geometry instanceof THREE.ExtrudeGeometry);
 
-  for (const kind of ['zombie_sword', 'spider', 'wolf'] as const) {
+  for (const kind of ['zombie_sword', 'spider', 'wolf', 'cinder_hound', 'boss_hellhound', 'boss_dragon', 'boss_satan'] as const) {
     const rig = createEnemyRig(kind, testTextures());
     assert.ok(rig.updateAnimation);
     const before: number[] = [];
@@ -87,5 +87,18 @@ test('procedural player customization and enemy gaits remain functional', () => 
     const after: number[] = [];
     rig.bodyGroup.traverse((object) => after.push(object.rotation.x));
     assert.ok(after.some((angle, index) => angle !== before[index]), kind);
+  }
+});
+
+test('winged enemies keep their animated wings and boss weak point', () => {
+  for (const kind of ['imp', 'tempter', 'high_demon', 'boss_dragon', 'boss_satan'] as const) {
+    const rig = createEnemyRig(kind, testTextures());
+    assert.ok(rig.wingGroup, kind);
+    let membranes = 0;
+    rig.wingGroup.traverse((object) => {
+      if (object instanceof THREE.Mesh && object.geometry instanceof THREE.ExtrudeGeometry) membranes++;
+    });
+    assert.equal(membranes, 2, kind);
+    if (kind === 'boss_dragon') assert.ok(rig.coreWeakPoint);
   }
 });

@@ -31,9 +31,9 @@ The compact HUD shows essential combat information; detailed defenses, relics an
 
 ## Atmosphere and models
 
-Each realm has its own distance-fog tint, low-opacity instanced light cones, drifting mist and sparse embers or snow. These are inexpensive approximations, not true volumetric lighting. Arena borders and trees are also instanced. All game models are generated in code from low-poly geometry; no external 3D model assets are required. The player, zombies, spiders and several four-legged creatures have procedural movement, while other enemies use their existing game-driven animations.
+Each realm has its own distance-fog tint, low-opacity instanced light cones, drifting mist and sparse embers or snow. These are inexpensive approximations, not true volumetric lighting. Arena borders and trees are also instanced. All game models are generated in code from low-poly geometry; no external 3D model assets are required. The player, zombies, spiders, imps, hounds, dragon and several other creatures have procedural movement, while other enemies use their existing game-driven animations.
 
-Procedural techniques include editing [BufferGeometry](https://threejs.org/docs/pages/BufferGeometry.html) vertices for torn silhouettes and extruding flat shapes for the player's cloak; flat-shaded materials and the PS1 vertex snap keep them consistent with the renderer.
+Procedural techniques include editing [BufferGeometry](https://threejs.org/docs/pages/BufferGeometry.html) vertices for torn silhouettes and using [ExtrudeGeometry](https://threejs.org/docs/pages/ExtrudeGeometry.html) for cloaks, wings and blades; flat-shaded materials and the PS1 vertex snap keep them consistent with the renderer.
 
 Realm-themed reward choices include relics with defensive and utility bonuses and tomes for damage, speed, haste, resistance and healing. Tome and relic bonuses stack; Armor and Magic Resist remain capped at 45%.
 
