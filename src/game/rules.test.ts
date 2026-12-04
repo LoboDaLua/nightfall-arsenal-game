@@ -120,7 +120,7 @@ test('enemies never drop gold or weapons; potions stay rare and Map 3/4 drop fra
   assert.ok(!('dropWeapon' in drop));
   assert.equal(drop.extraPickup, 'potion');
 
-  const partDrop = rollEnemyDrops('tree_mimic', () => 0.15, 3);
+  const partDrop = rollEnemyDrops('scolopendra', () => 0.15, 3);
   assert.equal(partDrop.extraPickup, 'weapon_part');
 
   const shardDrop = rollEnemyDrops('frost_undead', () => 0.15, 4);
@@ -248,7 +248,8 @@ test('player damage mitigation, geometry, and new 5-map wave rosters behave accu
 
   assert.ok(buildWavePlan(2, 1).pool.includes('cult_spirit'));
   assert.ok(buildWavePlan(2, 3).pool.includes('stone_construct'));
-  assert.ok(buildWavePlan(3, 1).pool.includes('tree_mimic'));
+  assert.ok(buildWavePlan(3, 1).pool.includes('scolopendra'));
+  assert.ok(buildWavePlan(4, 2).pool.includes('scolopendra'));
   assert.ok(buildWavePlan(3, 4).pool.includes('demon_tyrant'));
   assert.ok(buildWavePlan(4, 3).pool.includes('wailing_shade'));
   assert.ok(buildWavePlan(4, 5).pool.includes('oathbreaker'));
@@ -264,8 +265,8 @@ test('newer creature attack ranges and ranged flags stay tight and authentic', (
   assert.ok(ENEMY_ARCHETYPES.scorpion.attackRange <= 2.5);
   assert.ok(ENEMY_ARCHETYPES.alligator.attackRange <= 2.6);
   assert.ok(ENEMY_ARCHETYPES.dire_capybara.attackRange <= 2.4);
-  assert.ok(ENEMY_ARCHETYPES.tree_mimic.attackRange <= 2.9);
-  assert.ok(ENEMY_ARCHETYPES.ice_mimic.attackRange <= 2.9);
+  assert.ok(ENEMY_ARCHETYPES.scolopendra.attackRange <= 3.5);
+  assert.equal(ENEMY_ARCHETYPES.scolopendra.isRanged, false);
   assert.ok(ENEMY_ARCHETYPES.stone_construct.attackRange <= 3.3);
   assert.equal(ENEMY_ARCHETYPES.bone_construct.isRanged, true);
   assert.equal(ENEMY_ARCHETYPES.frost_traitor.isRanged, true);

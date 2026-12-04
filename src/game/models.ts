@@ -1074,13 +1074,11 @@ export interface EnemyRig {
   coreWeakPoint: THREE.Mesh | null;
   laserLine: THREE.Line | null;
   wingGroup?: THREE.Group;
-  camouflageMesh?: THREE.Group;
   specialPart?: THREE.Group;
   setHitFlash: (active: boolean, colorHex?: number) => void;
   setPoisonTint: (active: boolean) => void;
   updateAnimation?: (dt: number, moving: boolean) => void;
   dispose?: () => void;
-  setCamouflageVisible?: (disguised: boolean) => void;
 }
 
 export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): EnemyRig {
@@ -1093,7 +1091,6 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
   let coreWeakPoint: THREE.Mesh | null = null;
   let laserLine: THREE.Line | null = null;
   let wingGroup: THREE.Group | undefined;
-  let camouflageMesh: THREE.Group | undefined;
   let specialPart: THREE.Group | undefined;
   let updateAnimation: EnemyRig['updateAnimation'];
 
@@ -2470,66 +2467,186 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       bodyGroup.add(chest, shieldFront, coreWeakPoint, head, weaponArm);
     }
     root.add(createContactShadow(textures, 1.12));
-  } else if (kind === 'tree_mimic' || kind === 'ice_mimic') {
-    const isIce = kind === 'ice_mimic';
-    bodyGroup.scale.setScalar(1.22);
-    const bodyMat = makeMat({
-      color: isIce ? 0x38bdf8 : 0x451a03,
-      roughness: isIce ? 0.25 : 0.9,
-      metalness: isIce ? 0.35 : 0.05,
+  } else if (kind === 'scolopendra') {
+    // A low-slung, many-plated centipede. Each shell segment and leg pair has
+    // its own pivot so the gait travels down the body instead of bobbing as one block.
+    const shellMat = makeMat({ color: 0x32171f, roughness: 0.58, metalness: 0.18 });
+    const plateMat = makeMat({ color: 0x704039, roughness: 0.48, metalness: 0.2 });
+    const bellyMat = makeMat({ color: 0x170f15, roughness: 0.86 });
+    const jointMat = makeMat({
+      color: 0x9b3428,
+      emissive: 0x5d160f,
+      emissiveIntensity: 0.62,
+      roughness: 0.62,
     });
-    const mawMat = makeMat({
-      color: isIce ? 0x67e8f9 : 0xef4444,
-      emissive: isIce ? 0x06b6d4 : 0xdc2626,
-      emissiveIntensity: 1.6,
+    const eyeMat = makeMat({
+      color: 0xff4b25,
+      emissive: 0xe52b12,
+      emissiveIntensity: 2.0,
+      roughness: 0.3,
     });
-    flashables.push(bodyMat);
+    const fangMat = makeMat({ color: 0xc9b9a4, roughness: 0.4, metalness: 0.08 });
+    const legMat = makeMat({ color: 0x24151d, roughness: 0.68, metalness: 0.16 });
+    flashables.push(shellMat, plateMat, bellyMat);
 
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.52, 1.25, 6), bodyMat);
-    trunk.position.y = 0.65;
-    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 0.12), mawMat);
-    eyes.position.set(0, 1.15, 0.42);
-    const mouthMat = makeMat({ color: isIce ? 0x082b3d : 0x1e0808, roughness: 0.95 });
-    const teethMat = makeMat({ color: isIce ? 0xcffafe : 0xb9a899, roughness: 0.7 });
-    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.05), mouthMat);
-    mouth.position.set(0, 0.65, 0.49);
-    for (const x of [-0.15, 0, 0.15]) {
-      for (const side of [-1, 1]) {
-        const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.15, 4), teethMat);
-        tooth.position.set(x, 0.65 + side * 0.16, 0.53);
-        if (side > 0) tooth.rotation.z = Math.PI;
-        bodyGroup.add(tooth);
+    const segmentGeometry = new THREE.IcosahedronGeometry(0.235, 0);
+    const legGeometry = new THREE.CylinderGeometry(0.014, 0.038, 0.34, 4);
+    const legInstances = new THREE.InstancedMesh(legGeometry, legMat, 26);
+    legInstances.name = 'scolopendra-leg-instances';
+    legInstances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    legInstances.frustumCulled = false;
+    bodyGroup.add(legInstances);
+    const bellyCore = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0), bellyMat);
+    bellyCore.position.set(0, 0.255, -0.05);
+    bellyCore.scale.set(0.9, 0.48, 5.2);
+    bodyGroup.add(bellyCore);
+    const spineGeometry = new THREE.ConeGeometry(0.046, 0.16, 4);
+    const segments: THREE.Group[] = [];
+    const legPivots: { pivot: THREE.Group; segment: THREE.Group; phase: number; side: number }[] = [];
+    const antennaPivots: THREE.Group[] = [];
+    const mandiblePivots: { pivot: THREE.Group; side: number }[] = [];
+    let animationTime = 0;
+    const legInstanceMatrix = new THREE.Matrix4();
+    const legLocalMatrix = new THREE.Matrix4();
+    const legPosition = new THREE.Vector3();
+    const legQuaternion = new THREE.Quaternion();
+    const legEuler = new THREE.Euler();
+    const legScale = new THREE.Vector3(1, 1, 1);
+
+    const segmentCount = 13;
+    for (let i = 0; i < segmentCount; i++) {
+      const taper = 1 - (i / (segmentCount - 1)) * 0.34;
+      const segment = new THREE.Group();
+      segment.name = `scolopendra-segment-${i}`;
+      segment.position.set(0, 0.34, 1.02 - i * 0.18);
+      segment.scale.setScalar(taper);
+
+      const shell = new THREE.Mesh(segmentGeometry, i % 2 === 0 ? plateMat : shellMat);
+      shell.scale.set(1.24, 0.56, 0.94);
+      shell.castShadow = true;
+      shell.receiveShadow = true;
+      segment.add(shell);
+
+      // Raised dorsal ridges catch the low, warm arena lighting.
+      if (i < 11 && i % 2 === 0) {
+        const spine = new THREE.Mesh(spineGeometry, jointMat);
+        spine.position.set(0, 0.17, -0.015);
+        spine.rotation.x = -0.14;
+        segment.add(spine);
       }
-    }
-    const clawL = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.65, 4), bodyMat);
-    clawL.rotation.x = Math.PI / 2;
-    clawL.position.set(-0.46, 0.95, 0.35);
-    const clawR = clawL.clone();
-    clawR.position.x = 0.46;
-    weaponArm.position.set(0.46, 0.95, 0.12);
-    bodyGroup.add(trunk, eyes, mouth, clawL, clawR, weaponArm);
 
-    // Innocent camouflage mesh shown until triggered
-    camouflageMesh = new THREE.Group();
-    if (isIce) {
-      const crystal = new THREE.Mesh(new THREE.ConeGeometry(0.85, 2.2, 5), bodyMat);
-      crystal.position.y = 1.1;
-      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.35, 4), bodyMat);
-      shard.position.set(0.45, 0.68, 0.2);
-      shard.rotation.z = -0.3;
-      camouflageMesh.add(crystal, shard);
-    } else {
-      const bark = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.45, 1.8, 6), bodyMat);
-      bark.position.y = 0.9;
-      const canopy = new THREE.Mesh(
-        new THREE.ConeGeometry(1.25, 2.1, 6),
-        makeMat({ color: 0x7f1d1d, roughness: 0.9 })
-      );
-      canopy.position.y = 2.4;
-      camouflageMesh.add(bark, canopy);
+      for (const side of [-1, 1]) {
+        const legPivot = new THREE.Group();
+        legPivot.name = `scolopendra-leg-${side < 0 ? 'left' : 'right'}-${i}`;
+        legPivot.position.set(side * 0.145, -0.005, 0.005);
+        segment.add(legPivot);
+        legPivots.push({ pivot: legPivot, segment, phase: i * 0.72 + (side > 0 ? Math.PI : 0), side });
+      }
+
+      bodyGroup.add(segment);
+      segments.push(segment);
     }
-    root.add(camouflageMesh);
-    root.add(createContactShadow(textures, 1.0));
+
+    // Broad armored head with clustered eyes, hooked mandibles and restless feelers.
+    const headGroup = new THREE.Group();
+    headGroup.name = 'scolopendra-head';
+    headGroup.position.set(0, 0.37, 1.13);
+    const headShell = new THREE.Mesh(new THREE.DodecahedronGeometry(0.29, 0), plateMat);
+    headShell.scale.set(1.0, 0.62, 1.12);
+    headShell.castShadow = true;
+    const facePlate = new THREE.Mesh(new THREE.OctahedronGeometry(0.19, 0), shellMat);
+    facePlate.position.set(0, -0.045, 0.19);
+    facePlate.scale.set(1.05, 0.68, 0.78);
+    headGroup.add(headShell, facePlate);
+
+    for (const side of [-1, 1]) {
+      const socket = new THREE.Mesh(new THREE.DodecahedronGeometry(0.085, 0), bellyMat);
+      socket.position.set(side * 0.19, 0.075, 0.205);
+      const eye = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), eyeMat);
+      eye.position.set(side * 0.19, 0.078, 0.265);
+      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.014, 4, 3), fangMat);
+      glint.position.set(side * 0.175, 0.094, 0.302);
+      headGroup.add(socket, eye, glint);
+
+      const mandible = new THREE.Group();
+      mandible.name = `scolopendra-mandible-${side}`;
+      mandible.position.set(side * 0.15, -0.12, 0.27);
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.27, 4), fangMat);
+      fang.rotation.set(-0.2, 0, Math.PI + side * -0.12);
+      fang.position.set(side * 0.045, -0.085, 0.055);
+      const base = new THREE.Mesh(new THREE.DodecahedronGeometry(0.09, 0), jointMat);
+      base.scale.set(0.9, 0.62, 1.15);
+      mandible.add(base, fang);
+      headGroup.add(mandible);
+      mandiblePivots.push({ pivot: mandible, side });
+
+      const antennaPivot = new THREE.Group();
+      antennaPivot.name = `scolopendra-antenna-${side}`;
+      antennaPivot.position.set(side * 0.105, 0.14, 0.22);
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.035, 0.72, 4), legMat);
+      antenna.position.set(side * 0.035, 0.3, 0.19);
+      antenna.rotation.x = 0.94;
+      antenna.rotation.z = side * 0.19;
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 5, 4), jointMat);
+      tip.position.set(side * 0.07, 0.58, 0.43);
+      antennaPivot.add(antenna, tip);
+      headGroup.add(antennaPivot);
+      antennaPivots.push(antennaPivot);
+    }
+    bodyGroup.add(headGroup);
+
+    // A narrow, lifted terminal segment gives the creature a recognizable rear silhouette.
+    const tail = new THREE.Group();
+    tail.name = 'scolopendra-tail';
+    tail.position.set(0, 0.38, -1.25);
+    const tailSpike = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.42, 5), jointMat);
+    tailSpike.rotation.x = -Math.PI / 2;
+    tailSpike.position.set(0, 0.045, -0.18);
+    tail.add(tailSpike);
+    bodyGroup.add(tail);
+
+    updateAnimation = (dt: number, moving: boolean) => {
+      animationTime += dt;
+      const gaitSpeed = moving ? 17.5 : 4.1;
+      const gaitAmp = moving ? 0.48 : 0.11;
+      for (let i = 0; i < segments.length; i++) {
+        const phase = animationTime * (moving ? 12.5 : 2.8) - i * 0.58;
+        segments[i].rotation.y = Math.sin(phase) * (moving ? 0.035 + i * 0.004 : 0.012 + i * 0.0015);
+        segments[i].rotation.x = Math.cos(phase * 0.55) * 0.018;
+      }
+      for (let i = 0; i < legPivots.length; i++) {
+        const leg = legPivots[i];
+        const phase = animationTime * gaitSpeed - leg.phase;
+        leg.pivot.rotation.y = Math.sin(phase) * gaitAmp;
+        leg.pivot.rotation.z = leg.side * (0.025 + Math.max(0, Math.cos(phase)) * (moving ? 0.08 : 0.025));
+        leg.segment.updateMatrix();
+        leg.pivot.updateMatrix();
+        legPosition.set(leg.side * 0.105, -0.115, 0);
+        legEuler.set(0, 0, -leg.side * 1.02);
+        legQuaternion.setFromEuler(legEuler);
+        legLocalMatrix.compose(legPosition, legQuaternion, legScale);
+        legInstanceMatrix.multiplyMatrices(leg.segment.matrix, leg.pivot.matrix).multiply(legLocalMatrix);
+        legInstances.setMatrixAt(i, legInstanceMatrix);
+      }
+      legInstances.instanceMatrix.needsUpdate = true;
+      for (const mandible of mandiblePivots) {
+        mandible.pivot.rotation.y = mandible.side * (0.08 + Math.sin(animationTime * 10.5) * 0.08);
+        mandible.pivot.rotation.z = mandible.side * (0.08 + Math.sin(animationTime * 13.2) * 0.06);
+      }
+      for (let i = 0; i < antennaPivots.length; i++) {
+        const side = i === 0 ? -1 : 1;
+        antennaPivots[i].rotation.y = side * (0.12 + Math.sin(animationTime * 5.8 + i * 1.4) * 0.18);
+        antennaPivots[i].rotation.z = side * Math.sin(animationTime * 4.2 + i) * 0.13;
+      }
+      headGroup.rotation.y = Math.sin(animationTime * 3.7) * (moving ? 0.055 : 0.12);
+      headGroup.rotation.x = Math.sin(animationTime * 6.5) * 0.025;
+      tail.rotation.y = Math.sin(animationTime * (moving ? 13 : 3.2) - 1.5) * (moving ? 0.2 : 0.1);
+      tail.rotation.x = Math.sin(animationTime * 5.2) * 0.055;
+    };
+
+    const shadow = createContactShadow(textures, 1.42);
+    shadow.scale.set(0.72, 1, 1.55);
+    root.add(shadow);
   } else if (
     kind === 'demon_lord' ||
     kind === 'demon_suicider' ||
@@ -2817,7 +2934,6 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     coreWeakPoint,
     laserLine,
     wingGroup,
-    camouflageMesh,
     specialPart,
     setHitFlash: (active: boolean, colorHex = 0xffffff) => {
       for (const m of flashables) {
@@ -2837,10 +2953,6 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       }
     },
     updateAnimation,
-    setCamouflageVisible: (disguised: boolean) => {
-      if (camouflageMesh) camouflageMesh.visible = disguised;
-      bodyGroup.visible = !disguised;
-    },
   };
 }
 

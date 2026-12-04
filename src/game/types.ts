@@ -166,7 +166,7 @@ export type EnemyKind =
   | 'stone_construct'
   | 'bone_construct'
   // Map 3: Violence
-  | 'tree_mimic'
+  | 'scolopendra'
   | 'animal_demon'
   | 'demon_lord'
   | 'demon_suicider'
@@ -174,7 +174,6 @@ export type EnemyKind =
   // Map 4: Treachery
   | 'frost_undead'
   | 'frost_traitor'
-  | 'ice_mimic'
   | 'frost_beast'
   | 'bitter_spirit'
   | 'wailing_shade'

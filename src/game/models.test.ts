@@ -79,7 +79,7 @@ test('procedural player customization and enemy gaits remain functional', () => 
   assert.ok(player.cloakTail.geometry instanceof THREE.ExtrudeGeometry);
 
   for (const kind of [
-    'zombie_sword', 'skeleton', 'skeleton_archer', 'boss_skeleton3', 'stone_construct', 'bone_construct',
+    'zombie_sword', 'skeleton', 'skeleton_archer', 'boss_skeleton3', 'stone_construct', 'bone_construct', 'scolopendra',
     'spider', 'wolf', 'cinder_hound', 'hell_knight', 'obsidian_sentinel',
     'demon_tyrant', 'demon_suicider', 'boss_golem', 'boss_guardian', 'boss_cain',
     'boss_hellhound', 'boss_dragon', 'boss_satan',
@@ -132,17 +132,29 @@ test('procedural chest lid pivots independently and pedestal books remain visibl
   assert.ok(visibleMeshes >= 4);
 });
 
-test('procedural mimics retain their camouflage reveal and bosses their weak points', () => {
-  for (const kind of ['tree_mimic', 'ice_mimic'] as const) {
-    const rig = createEnemyRig(kind, testTextures());
-    assert.ok(rig.camouflageMesh);
-    rig.setCamouflageVisible?.(true);
-    assert.equal(rig.bodyGroup.visible, false);
-    assert.equal(rig.camouflageMesh.visible, true);
-    rig.setCamouflageVisible?.(false);
-    assert.equal(rig.bodyGroup.visible, true);
-    assert.equal(rig.camouflageMesh.visible, false);
-  }
+test('Scolopendra has a segmented body, articulated legs, moving antennae and animated gait', () => {
+  const rig = createEnemyRig('scolopendra', testTextures());
+  assert.ok(rig.updateAnimation);
+
+  const segments: THREE.Object3D[] = [];
+  const legs: THREE.Object3D[] = [];
+  const antennae: THREE.Object3D[] = [];
+  rig.bodyGroup.traverse((object) => {
+    if (object.name.startsWith('scolopendra-segment-')) segments.push(object);
+    if (/^scolopendra-leg-(left|right)-/.test(object.name)) legs.push(object);
+    if (object.name.startsWith('scolopendra-antenna-')) antennae.push(object);
+  });
+  assert.equal(segments.length, 13);
+  assert.equal(legs.length, 26);
+  assert.equal(antennae.length, 2);
+
+  const before = [...segments, ...legs, ...antennae].map((object) => object.rotation.y);
+  rig.updateAnimation(0.12, true);
+  const after = [...segments, ...legs, ...antennae].map((object) => object.rotation.y);
+  assert.ok(after.some((angle, index) => angle !== before[index]));
+});
+
+test('boss and construct weak points remain attached to their body rigs', () => {
   for (const kind of ['boss_golem', 'boss_dragon', 'stone_construct', 'robot_sniper'] as const) {
     const rig = createEnemyRig(kind, testTextures());
     assert.ok(rig.coreWeakPoint, kind);

@@ -143,7 +143,6 @@ interface ActiveEnemy {
   bossPattern: number;
   koTimer: number;
   squashY: number;
-  disguised: boolean;
   navWaypoint: { x: number; z: number } | null;
   navTimer: number;
   navGateState: number;
@@ -3916,12 +3915,6 @@ export class GameEngine {
     damageType: DamageType = 'physical',
     impactDirection?: { x: number; z: number }
   ): void {
-    if (enemy.disguised) {
-      enemy.disguised = false;
-      enemy.rig.setCamouflageVisible?.(false);
-      this.spawnParticles(enemy.x, 1.0, enemy.z, 12, 0xef4444, 6);
-    }
-
     if (enemy.kind === 'boss_satan') {
       if (this.satanPart === 3 && this.enemies.some((a) => a.kind === 'anchor_lord' && a.state !== 'ko')) {
         this.spawnDamagePopup(enemy.x, 2.8, enemy.z, 'SLAY ANCHOR LORDS!', { color: '#ef4444', fontSize: 14 });
@@ -4480,8 +4473,6 @@ export class GameEngine {
 
     const hpMult = spec.isBoss ? 1.0 : mapSpec.enemyHpMult;
     const maxHp = Math.round(spec.maxHp * hpMult);
-    const disguised = kind === 'tree_mimic' || kind === 'ice_mimic';
-    rig.setCamouflageVisible?.(disguised);
     if (kind === 'boss_satan' && rig.specialPart) {
       rig.specialPart.visible = false;
     }
@@ -4534,7 +4525,6 @@ export class GameEngine {
       bossPattern: 0,
       koTimer: 0,
       squashY: 1,
-      disguised,
       navWaypoint: null,
       navTimer: 0,
       navGateState: -1,
@@ -4667,19 +4657,6 @@ export class GameEngine {
         Math.max(0, spec.radius - 0.01), LIMBO_WALLS, this.limboUnlockedGates,
       ));
 
-      if (e.disguised) {
-        if (dist < 4.5) {
-          e.disguised = false;
-          e.rig.setCamouflageVisible?.(false);
-          this.spawnParticles(e.x, 1.0, e.z, 10, 0xef4444, 5.5);
-        } else {
-          e.vx = 0;
-          e.vz = 0;
-          e.rig.root.position.set(e.x, 0, e.z);
-          continue;
-        }
-      }
-
       if (e.kind === 'wailing_shade' && dist <= 5.2 && e.phaseCooldown <= 0) {
         e.phaseCooldown = 1.4;
         this.playerVx *= 0.55;
@@ -4732,6 +4709,8 @@ export class GameEngine {
         } else if (e.kind === 'crow_flock') {
           e.rig.bodyGroup.position.y = 0.25 + Math.sin(tNow * 5.2 + e.id) * 0.16;
           e.rig.bodyGroup.rotation.z = Math.sin(tNow * 4 + e.id) * 0.22;
+        } else if (e.kind === 'scolopendra') {
+          // Its segmented wave and many legs are animated by the procedural rig.
         } else if (
           e.kind.includes('spirit') ||
           e.kind === 'wailing_shade' ||
@@ -4851,7 +4830,8 @@ export class GameEngine {
             e.kind === 'crow_flock' ||
             e.kind === 'possessed_deer' ||
             e.kind === 'wild_boar' ||
-            e.kind === 'oathbreaker';
+            e.kind === 'oathbreaker' ||
+            e.kind === 'scolopendra';
           const isLeapKind =
             isFrogLeap ||
             e.kind === 'spider' ||
@@ -4894,7 +4874,7 @@ export class GameEngine {
             e.chargeDirX = Math.sin(e.facing);
             e.chargeDirZ = Math.cos(e.facing);
             e.chargeSpeed =
-              e.kind === 'crow_flock' ? 23.0 : e.kind === 'oathbreaker' ? 21.0 : 19.0;
+              e.kind === 'scolopendra' ? 10.5 : e.kind === 'crow_flock' ? 23.0 : e.kind === 'oathbreaker' ? 21.0 : 19.0;
             e.chargeHitDone = false;
             e.telegraphRing = this.createGroundLineTelegraph(
               e.x,
@@ -4902,7 +4882,7 @@ export class GameEngine {
               e.facing,
               spec.attackRange,
               e.kind === 'crow_flock' ? 0.72 : 0.92,
-              e.kind === 'oathbreaker' ? 0x38bdf8 : 0xf97316
+              e.kind === 'oathbreaker' ? 0x38bdf8 : e.kind === 'scolopendra' ? 0xef4444 : 0xf97316
             );
           } else if (e.kind === 'zombie_bomber' || e.kind === 'demon_suicider' || e.kind === 'frost_suicider') {
             e.telegraphRing = this.createGroundTelegraphRing(
@@ -5321,8 +5301,6 @@ export class GameEngine {
       e.kind === 'magma_slime' ||
       e.kind === 'magma_mite' ||
       e.kind === 'cultist_dagger' ||
-      e.kind === 'tree_mimic' ||
-      e.kind === 'ice_mimic' ||
       e.kind === 'frost_undead'
     ) {
       const col =
@@ -5330,10 +5308,10 @@ export class GameEngine {
           ? 0x22c55e
           : e.kind === 'wraith'
           ? 0xa855f7
-          : e.kind.startsWith('frost') || e.kind === 'ice_mimic'
+          : e.kind.startsWith('frost')
           ? 0x38bdf8
           : 0xef4444;
-      const arc = e.kind === 'zombie_club' || e.kind === 'tree_mimic' || e.kind === 'ice_mimic' ? Math.PI * 0.62 : Math.PI * 0.54;
+      const arc = e.kind === 'zombie_club' ? Math.PI * 0.62 : Math.PI * 0.54;
       this.spawnSlashArc(e.x, e.z, e.facing, spec.attackRange, arc, col);
       if (isPointInCone(e.x, e.z, e.facing, this.playerX, this.playerZ, PLAYER_RADIUS, spec.attackRange, arc)) {
         this.hurtPlayer(dmg, e.x, e.z, spec.damageType, e);

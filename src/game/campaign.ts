@@ -395,16 +395,16 @@ export function getMapWavePool(mapId: MapId, wave: number): EnemyKind[] {
   }
 
   if (mapId === 3) {
-    if (safeWave === 1) return ['tree_mimic', 'animal_demon'];
-    if (safeWave === 2) return ['tree_mimic', 'animal_demon', 'tempter'];
+    if (safeWave === 1) return ['scolopendra', 'animal_demon'];
+    if (safeWave === 2) return ['scolopendra', 'animal_demon', 'tempter'];
     if (safeWave === 3) return ['animal_demon', 'tempter', 'demon_suicider', 'demon_lord'];
-    if (safeWave === 4) return ['demon_lord', 'demon_suicider', 'demon_tyrant', 'tree_mimic'];
+    if (safeWave === 4) return ['demon_lord', 'demon_suicider', 'demon_tyrant', 'scolopendra'];
     return ['demon_tyrant', 'demon_lord', 'demon_suicider', 'tempter', 'animal_demon'];
   }
 
   if (mapId === 4) {
     if (safeWave === 1) return ['frost_undead', 'frost_traitor'];
-    if (safeWave === 2) return ['ice_mimic', 'frost_beast', 'frost_undead'];
+    if (safeWave === 2) return ['scolopendra', 'frost_beast', 'frost_undead'];
     if (safeWave === 3) return ['bitter_spirit', 'wailing_shade', 'frost_beast'];
     if (safeWave === 4) return ['frost_tempter', 'frost_suicider', 'frost_tyrant', 'wailing_shade'];
     return ['oathbreaker', 'high_demon', 'frost_tyrant', 'bitter_spirit'];
