@@ -6,15 +6,17 @@ interface PauseModalProps {
   onResume: () => void;
   onRestart: () => void;
   onTitle: () => void;
+  onOpenInventory: () => void;
 }
 
-export function PauseModal({ hud, onResume, onRestart, onTitle }: PauseModalProps) {
+export function PauseModal({ hud, onResume, onRestart, onTitle, onOpenInventory }: PauseModalProps) {
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-title"
+      data-testid="pause-modal"
     >
       <div className="ps1-panel w-full max-w-sm p-6 text-center">
         <h2
@@ -38,6 +40,13 @@ export function PauseModal({ hud, onResume, onRestart, onTitle }: PauseModalProp
             className="ps1-button py-3 text-sm font-black tracking-widest uppercase text-sky-200 border-sky-400 cursor-pointer"
           >
             Resume
+          </button>
+          <button
+            type="button"
+            onClick={onOpenInventory}
+            className="ps1-button py-3 text-sm font-black tracking-widest uppercase text-amber-200 border-amber-500 cursor-pointer"
+          >
+            Inventory
           </button>
           <button
             type="button"

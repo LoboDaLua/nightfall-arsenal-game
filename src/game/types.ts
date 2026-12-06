@@ -62,7 +62,12 @@ export type VariantWeaponId =
   | 'razor_wheel'
   | 'long_rifle'
   | 'venom_fangs'
-  | 'blood_cleaver';
+  | 'blood_cleaver'
+  | 'blackwake_bell'
+  | 'oathbreaker_pike'
+  | 'penitents_chain'
+  | 'wyrmglass_mortar'
+  | 'coffin_nail_crossbow';
 
 export type CoreWeaponId = Exclude<WeaponId, VariantWeaponId>;
 
@@ -107,7 +112,12 @@ export type WearableId =
   | 'frostwolf_pelt'
   | 'bramble_wreath'
   | 'gilded_skull'
-  | 'nightmare_horns';
+  | 'nightmare_horns'
+  | 'hollow_hound_reliquary'
+  | 'folded_map_elsewhere'
+  | 'wardens_shard'
+  | 'witchglass_lens'
+  | 'bell_last_door';
 
 export type EnemyKind =
   // Legacy / Shared archetypes
@@ -248,6 +258,11 @@ export type UpgradeNodeId =
   | 'w_glass_blade'
   | 'w_headhunter'
   | 'w_dread_focus'
+  | 't_afterimages'
+  | 't_pack'
+  | 't_fractures'
+  | 't_counter_rites'
+  | 't_convergence'
   // Character Evolution Tree (offered on boss clear shrines)
   | 'c_awakening'
   | 'c_phantom_dash'
@@ -456,6 +471,12 @@ export interface HudSnapshot {
   weaponId: WeaponId;
   ownedWeapons: WeaponId[];
   wearableId: WearableId | null;
+  equippedRelics: [WearableId | null, WearableId | null];
+  ownedRelics: WearableId[];
+  fateShards: number;
+  freeRelicRerolls: number;
+  activeRelicCooldown: number;
+  activeRelicReady: boolean;
   armorPct: number;
   mrPct: number;
   bansheeShieldReady: boolean;

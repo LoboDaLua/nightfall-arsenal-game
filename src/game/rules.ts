@@ -2686,18 +2686,18 @@ export function createDefaultCustomization(): CharacterCustomization {
 }
 
 export function computePlayerResistances(
-  wearableId: WearableId | null,
+  wearableId: WearableId | null | WearableId[],
   fonStacks = 0,
   jakshoStacks = 0
 ): { armorPct: number; mrPct: number } {
-  const spec = wearableId ? WEARABLES[wearableId] : null;
-  let armor = spec ? spec.armorPct : 0;
-  let mr = spec ? spec.mrPct : 0;
+  const relics = normalizeRelicIds(wearableId);
+  let armor = relics.reduce((sum, id) => sum + WEARABLES[id].armorPct, 0);
+  let mr = relics.reduce((sum, id) => sum + WEARABLES[id].mrPct, 0);
 
-  if (wearableId === 'force_of_nature' && fonStacks > 0) {
+  if (relics.includes('force_of_nature') && fonStacks > 0) {
     mr += Math.min(4, fonStacks) * 0.04;
   }
-  if (wearableId === 'jaksho' && jakshoStacks > 0) {
+  if (relics.includes('jaksho') && jakshoStacks > 0) {
     const bonus = Math.min(8, jakshoStacks) * 0.03;
     armor += bonus;
     mr += bonus;
@@ -2709,26 +2709,56 @@ export function computePlayerResistances(
   };
 }
 
+function normalizeRelicIds(value: WearableId | null | WearableId[]): WearableId[] {
+  if (Array.isArray(value)) return value.filter((id): id is WearableId => Boolean(id));
+  return value ? [value] : [];
+}
+
+function aggregateRelicMods(relics: WearableId[]): RelicMods {
+  const result: RelicMods = {};
+  const additive: (keyof RelicMods)[] = [
+    'maxHp', 'speed', 'dmg', 'dashCd', 'lifesteal', 'regen', 'killHeal', 'killRage', 'crit', 'shield',
+  ];
+  for (const id of relics) {
+    const mods = WEARABLES[id].mods;
+    if (!mods) continue;
+    for (const key of additive) {
+      const value = mods[key];
+      if (typeof value === 'number') result[key] = (result[key] ?? 0) + value;
+    }
+    if (mods.haste !== undefined) result.haste = (result.haste ?? 1) * mods.haste;
+    if (mods.potionAmp !== undefined) result.potionAmp = (result.potionAmp ?? 1) * mods.potionAmp;
+  }
+  return result;
+}
+
 export function computeRunStats(
   upgrades: Partial<Record<UpgradeNodeId, number>>,
   rushStacks = 0,
-  wearableId: WearableId | null = null,
+  wearableId: WearableId | null | WearableId[] = null,
   fonStacks = 0,
   jakshoStacks = 0
 ) {
+  const relics = normalizeRelicIds(wearableId);
   const awakening = upgrades.c_awakening ?? 0;
   const doubleDash = upgrades.c_double_dash ?? 0;
   const aegis = upgrades.c_aegis ?? 0;
   const rushRank = upgrades.c_rush ?? 0;
 
   const rushBonus = rushRank > 0 ? Math.min(5, rushStacks) * 0.08 * rushRank : 0;
-  const fonSpeedBonus =
-    wearableId === 'force_of_nature' ? Math.min(4, fonStacks) * 0.05 : 0;
-  const wearableHp = wearableId === 'spirit_visage' ? 25 : wearableId === 'ritual_bone' ? 15 : wearableId === 'pilgrim_charm' ? 10 : 0;
-  const healAmp = wearableId === 'spirit_visage' ? 1.35 : wearableId === 'abyssal_seal' ? 1.2 : 1.0;
-  const potionHealAmp = healAmp * (wearableId === 'ritual_ash' ? 1.1 : 1) * (1 + (upgrades.c_blood_script ?? 0) * 0.12);
-  const relicHaste = wearableId === 'frozen_heart' ? 0.85 : wearableId === 'traitors_mirror' ? 0.9 : wearableId === 'hellbound_idol' ? 0.92 : 1.0;
-  const relicMods = wearableId ? WEARABLES[wearableId].mods : undefined;
+  const fonSpeedBonus = relics.includes('force_of_nature') ? Math.min(4, fonStacks) * 0.05 : 0;
+  const wearableHp = relics.reduce((sum, id) => sum + (
+    id === 'spirit_visage' ? 25 : id === 'ritual_bone' ? 15 : id === 'pilgrim_charm' ? 10 : 0
+  ), 0);
+  const healAmp = relics.reduce((amp, id) => amp * (
+    id === 'spirit_visage' ? 1.35 : id === 'abyssal_seal' ? 1.2 : 1
+  ), 1);
+  const ritualAshAmp = relics.includes('ritual_ash') ? 1.1 : 1;
+  const potionHealAmp = healAmp * ritualAshAmp * (1 + (upgrades.c_blood_script ?? 0) * 0.12);
+  const relicHaste = relics.reduce((mult, id) => mult * (
+    id === 'frozen_heart' ? 0.85 : id === 'traitors_mirror' ? 0.9 : id === 'hellbound_idol' ? 0.92 : 1
+  ), 1);
+  const relicMods = aggregateRelicMods(relics);
   const hasteMult =
     relicHaste *
     (relicMods?.haste ?? 1) *
@@ -2745,7 +2775,7 @@ export function computeRunStats(
   const temperedBonus = (upgrades.c_tempered ?? 0) * 0.05;
   const armorTome = (upgrades.c_ironhide ?? 0) * 0.04;
   const mrTome = (upgrades.c_warding ?? 0) * 0.04;
-  const relicSpeed = wearableId === 'limbo_lantern' ? 0.1 : wearableId === 'rime_shroud' ? 0.08 : 0;
+  const relicSpeed = relics.reduce((sum, id) => sum + (id === 'limbo_lantern' ? 0.1 : id === 'rime_shroud' ? 0.08 : 0), 0);
 
   return {
     maxHp: Math.max(
@@ -2793,9 +2823,9 @@ export interface PlayerMods {
 
 export function computePlayerMods(
   upgrades: Partial<Record<UpgradeNodeId, number>>,
-  wearableId: WearableId | null
+  wearableId: WearableId | null | WearableId[]
 ): PlayerMods {
-  const r: RelicMods = (wearableId && WEARABLES[wearableId].mods) || {};
+  const r = aggregateRelicMods(normalizeRelicIds(wearableId));
   const u = (id: UpgradeNodeId) => upgrades[id] ?? 0;
   return {
     dmgMult:
@@ -2870,9 +2900,10 @@ export function generateWaveRewardPedestals(
   mapId: MapId,
   afterWave: number,
   ownedWeapons: WeaponId[],
-  currentWearable: WearableId | null,
+  currentWearable: WearableId | null | WearableId[],
   activeUpgrades: Partial<Record<UpgradeNodeId, number>>,
-  randFn: () => number = Math.random
+  randFn: () => number = Math.random,
+  ownedWearables: WearableId[] = []
 ): PedestalRewardItem[] {
   const maxTier = Math.min(4, mapId + (afterWave >= 3 ? 1 : 0));
   const ownedSet = new Set(ownedWeapons);
@@ -2901,7 +2932,14 @@ export function generateWaveRewardPedestals(
     items.push({ kind: 'weapon', weaponId: shuffledWeapons[i].id });
   }
 
-  const relicPool = shuffle(Object.values(WEARABLES).filter((w) => w.id !== currentWearable));
+  const equippedRelics = new Set(normalizeRelicIds(currentWearable));
+  const ownedRelicSet = new Set([...ownedWearables, ...equippedRelics]);
+  let relicPool = shuffle(Object.values(WEARABLES).filter((w) => !ownedRelicSet.has(w.id)));
+  // Once the run has exhausted the uncollected pool, offer rankable existing relics
+  // rather than producing empty pedestals.
+  if (relicPool.length < 2) {
+    relicPool = shuffle(Object.values(WEARABLES).filter((w) => !equippedRelics.has(w.id)));
+  }
   for (const relic of relicPool.slice(0, 2)) {
     items.push({ kind: 'wearable', wearableId: relic.id });
   }

@@ -55,6 +55,11 @@ const VARIANTS: VariantDef[] = [
   { id: 'rime_claymore', name: 'Rime Claymore', base: 'greatsword', tier: 4, damageType: 'hybrid', hint: 'Hybrid · Frozen Cleave', hex: '#7dd3fc', hue: 200, style: 'ring', dmg: 1.22, cd: 1.0, range: 1.06, primary: 'Rime Cleave', secondary: 'Glacier Quake' },
   { id: 'plasma_lance', name: 'Plasma Lance', base: 'railgun', tier: 4, damageType: 'magic', hint: 'Magic · Overcharged Beam', hex: '#f0abfc', hue: 100, style: 'gem', dmg: 1.2, cd: 1.05, primary: 'Plasma Beam', secondary: 'Lance Burst' },
   { id: 'gatling_hex', name: 'Gatling Hex', base: 'minigun', tier: 4, damageType: 'hybrid', hint: 'Hybrid · Cursed Barrage', hex: '#a78bfa', hue: 260, style: 'skull', dmg: 1.15, cd: 0.92, primary: 'Hex Barrage', secondary: 'Rapid Curse' },
+  { id: 'blackwake_bell', name: 'Blackwake Bell', base: 'club', tier: 3, damageType: 'magic', hint: 'Magic · Shockwave & Stagger', hex: '#94a3b8', hue: 205, style: 'ring', dmg: 1.12, cd: 1.12, range: 1.08, knock: 1.4, primary: 'Blackwake Toll', secondary: 'Double Toll' },
+  { id: 'oathbreaker_pike', name: 'Oathbreaker Pike', base: 'halberd', tier: 3, damageType: 'physical', hint: 'Physical · Precision Reach', hex: '#67e8f9', hue: 185, style: 'spikes', dmg: 1.1, cd: 0.9, range: 1.22, knock: 1.08, primary: 'Oathmark Thrust', secondary: 'Returning Impalement' },
+  { id: 'penitents_chain', name: "Penitent's Chain", base: 'chain', tier: 3, damageType: 'physical', hint: 'Physical · Crowd Control', hex: '#c4b5a5', hue: 28, style: 'ring', dmg: 1.06, cd: 0.96, range: 1.18, knock: 1.35, primary: 'Hooked Sweep', secondary: 'Chain Gathering' },
+  { id: 'wyrmglass_mortar', name: 'Wyrmglass Mortar', base: 'void_orb', tier: 4, damageType: 'magic', hint: 'Magic · Delayed Area Denial', hex: '#fb923c', hue: 22, style: 'gem', dmg: 1.28, cd: 1.22, range: 1.12, knock: 1.15, primary: 'Glassfire Orb', secondary: 'Shard Detonation' },
+  { id: 'coffin_nail_crossbow', name: 'Coffin-Nail Crossbow', base: 'crossbow', tier: 4, damageType: 'physical', hint: 'Physical · Pin & Detonate', hex: '#a8a29e', hue: 35, style: 'skull', dmg: 1.18, cd: 1.06, range: 1.15, knock: 0.85, primary: 'Coffin Nail', secondary: 'Graveburst' },
 ];
 
 function scaleMove(m: WeaponMoveSpec, v: VariantDef, name: string, damageType: DamageType): WeaponMoveSpec {
@@ -130,6 +135,11 @@ const RELICS: RelicDef[] = [
   ['bramble_wreath', 'Bramble Wreath', 0.15, 0, '#4ade80', 'crown', 'Thorn Bloom: regenerate 0.5 HP per second.', { regen: 0.5 }],
   ['gilded_skull', 'Gilded Skull', 0.05, 0.05, '#fde68a', 'mask', 'Greedy Eye: +10% crit, +5% damage, -10 Max HP.', { crit: 0.1, dmg: 0.05, maxHp: -10 }],
   ['nightmare_horns', 'Nightmare Horns', 0, 0, '#7f1d1d', 'horns', 'Night Terror: +12% damage, heal 2% of damage dealt.', { dmg: 0.12, lifesteal: 0.02 }],
+  ['hollow_hound_reliquary', 'Reliquary of the Hollow Hound', 0.05, 0.08, '#a78bfa', 'horns', 'Calls a spectral hound for a short hunt. Activate with X; the hound prioritizes your current target.', { dmg: 0.04 }],
+  ['folded_map_elsewhere', 'Folded Map of Elsewhere', 0.05, 0.1, '#67e8f9', 'halo', 'Dash becomes a short directional blink that respects walls and arena bounds.', { dashCd: 0.96, speed: 0.03 }],
+  ['wardens_shard', "Warden's Shard", 0.12, 0.08, '#93c5fd', 'pauldrons', 'Calls a spectral sentinel for a short guard. Activate with X; it draws lesser foes and blocks one projectile.', { maxHp: 8 }],
+  ['witchglass_lens', 'Witchglass Lens', 0, 0.16, '#c4b5fd', 'mask', 'Highlights an enemy attack direction during its wind-up. A well-timed dodge or parry grants a brief damage bonus.', { crit: 0.04 }],
+  ['bell_last_door', 'Bell of the Last Door', 0.08, 0.08, '#fcd34d', 'halo', 'Once per wave, a hit that would leave you critically low triggers a short emergency blink and decoy.', { maxHp: 5 }],
 ];
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
@@ -187,6 +197,11 @@ const TOMES: TomeDef[] = [
   ['c_stoneskin', 'character', 'Stoneskin Rite', '+20 Aegis Shield per rank.', 2, 2, ['c_aegis'], '#cbd5e1'],
   ['c_fleet_footed', 'character', 'Fleet-Footed Rite', '+6% move speed and +6% attack rate per rank.', 3, 2, ['c_rush'], '#38bdf8'],
   ['c_martyr', 'character', 'Martyr Rite', '+30 Max HP and +4% damage per rank, but -6% move speed.', 2, 2, [], '#fde68a'],
+  ['t_afterimages', 'character', 'Tome of Afterimages', 'Dashing leaves a spectral echo that repeats your last attack at reduced strength.', 2, 1, [], '#a5b4fc'],
+  ['t_pack', 'character', 'Tome of the Pack', 'Summoned allies prioritize the last enemy you damaged. Their kills empower your next attack.', 2, 1, [], '#86efac'],
+  ['t_fractures', 'weapon', 'Tome of Fractures', 'Repeated hits crack armor. At six stacks, the target releases a short burst of damaging shards.', 2, 1, [], '#cbd5e1'],
+  ['t_counter_rites', 'character', 'Tome of Counter-Rites', 'A successful parry trims weapon cooldowns. A perfect parry also releases a counter-pulse.', 2, 1, [], '#facc15'],
+  ['t_convergence', 'weapon', 'Tome of Convergence', 'Alternating weapon damage types creates a brief conductive burst. Compatible weapon tags are shown in Inventory.', 3, 1, [], '#38bdf8'],
 ];
 
 export function buildTomeVariants(): Partial<Record<UpgradeNodeId, UpgradeNodeSpec>> {

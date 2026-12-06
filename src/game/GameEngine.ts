@@ -146,6 +146,14 @@ interface ActiveEnemy {
   navWaypoint: { x: number; z: number } | null;
   navTimer: number;
   navGateState: number;
+  fractureStacks: number;
+}
+
+interface RelicSummonState {
+  rig: EnemyRig;
+  role: 'hound' | 'warden';
+  life: number;
+  attackCooldown: number;
 }
 
 type ProjectileKind =
@@ -399,6 +407,7 @@ export class GameEngine {
   private readonly impactLights: { light: THREE.PointLight; life: number }[] = [];
   private impactLightCursor = 0;
   private readonly bloodRaycaster = new THREE.Raycaster();
+  private readonly hazardGroundRaycaster = new THREE.Raycaster();
 
   private projectiles: Projectile[] = [];
   private enemies: ActiveEnemy[] = [];
@@ -433,6 +442,25 @@ export class GameEngine {
     return weaponBehavior(this.weaponId);
   }
   private wearableId: WearableId | null = null;
+  private secondaryWearableId: WearableId | null = null;
+  private ownedWearables: WearableId[] = [];
+  private fateShards = 0;
+  private freeRelicRerolls = 0;
+  private rejectedRelicIds = new Set<WearableId>();
+  private activeRelicCooldown = 0;
+  private relicSummon: RelicSummonState | null = null;
+  private wardensShardBlock = false;
+  private wardensShardTimer = 0;
+  private bellLastDoorUsed = false;
+  private perfectParryShardAwarded = false;
+  private lastDamagedEnemyId = -1;
+  private oathbreakerMarkedEnemyId = -1;
+  private summonDamageTargetId = -1;
+  private packEmpowered = false;
+  private packEmpoweredAttack = false;
+  private witchglassBonusTimer = 0;
+  private lastConvergenceDamageType: DamageType | null = null;
+  private convergenceTimer = 0;
   private activeUpgrades: Partial<Record<UpgradeNodeId, number>> = {};
 
   // Campaign Progression & Mechanics (Maps 1–5)
@@ -444,6 +472,7 @@ export class GameEngine {
   private carryingCorpse = false;
   private ritualProgress = 0;
   private ritualRequired = 0;
+  private puzzleShardAwarded = false;
   private objectiveTitle: string | null = null;
   private limboUnlockedGates = 0;
   private hasExitKey = false;
@@ -1162,6 +1191,8 @@ export class GameEngine {
       this.interactNearest();
     } else if (code === 'KeyF') {
       this.triggerParry();
+    } else if (code === 'KeyX') {
+      this.activateRelic();
     } else if (code === 'KeyG' || code === 'KeyT') {
       this.triggerNextWave();
     } else if (code === 'KeyQ') {
@@ -1243,6 +1274,73 @@ export class GameEngine {
     return true;
   }
 
+  private triggerAfterimageEcho(): void {
+    const facingX = Math.sin(this.playerFacing);
+    const facingZ = Math.cos(this.playerFacing);
+    const candidates = this.enemies
+      .filter((enemy) => enemy.state !== 'ko' && enemy.state !== 'phase')
+      .map((enemy) => ({ enemy, dx: enemy.x - this.playerX, dz: enemy.z - this.playerZ }))
+      .filter(({ dx, dz }) => Math.hypot(dx, dz) <= 6.5 && (dx * facingX + dz * facingZ) > -0.5)
+      .sort((a, b) => Math.hypot(a.dx, a.dz) - Math.hypot(b.dx, b.dz))
+      .slice(0, 3);
+    for (const { enemy } of candidates) {
+      const echoDamage = Math.max(4, Math.round(this.scalePlayerDamage(WEAPONS[this.weaponId].primary.damage) * 0.42));
+      this.damageEnemy(enemy, echoDamage, 2.2, this.playerX - facingX * 1.2, this.playerZ - facingZ * 1.2, false, false, WEAPONS[this.weaponId].primary.damageType);
+      this.spawnParticles(enemy.x, 0.9, enemy.z, 5, 0xa5b4fc, 4.8);
+    }
+    this.spawnParticles(this.playerX - facingX * 1.0, 0.7, this.playerZ - facingZ * 1.0, 7, 0xa5b4fc, 5.5);
+  }
+
+  private updateRelicSummon(dt: number): void {
+    this.activeRelicCooldown = Math.max(0, this.activeRelicCooldown - dt);
+    this.wardensShardTimer = Math.max(0, this.wardensShardTimer - dt);
+    if (this.wardensShardTimer <= 0) this.wardensShardBlock = false;
+    if (this.witchglassBonusTimer > 0) this.witchglassBonusTimer = Math.max(0, this.witchglassBonusTimer - dt);
+    if (this.convergenceTimer > 0) this.convergenceTimer = Math.max(0, this.convergenceTimer - dt);
+    const summon = this.relicSummon;
+    if (!summon) return;
+    summon.life -= dt;
+    summon.attackCooldown -= dt;
+    if (summon.life <= 0) {
+      summon.rig.dispose?.();
+      this.relicSummon = null;
+      return;
+    }
+    summon.rig.updateAnimation?.(dt, true);
+    if (summon.role === 'warden') {
+      const tx = this.playerX + 1.15;
+      const tz = this.playerZ + 0.85;
+      summon.rig.root.position.x = THREE.MathUtils.damp(summon.rig.root.position.x, tx, 5.5, dt);
+      summon.rig.root.position.z = THREE.MathUtils.damp(summon.rig.root.position.z, tz, 5.5, dt);
+      summon.rig.root.rotation.y = Math.atan2(this.playerX - summon.rig.root.position.x, this.playerZ - summon.rig.root.position.z);
+      return;
+    }
+    const preferred = this.enemies.find((enemy) => enemy.id === this.lastDamagedEnemyId && enemy.state !== 'ko' && enemy.state !== 'phase');
+    const target = preferred ?? this.enemies
+      .filter((enemy) => enemy.state !== 'ko' && enemy.state !== 'phase')
+      .sort((a, b) => Math.hypot(a.x - summon.rig.root.position.x, a.z - summon.rig.root.position.z) - Math.hypot(b.x - summon.rig.root.position.x, b.z - summon.rig.root.position.z))[0];
+    if (!target) {
+      summon.rig.root.position.x = THREE.MathUtils.damp(summon.rig.root.position.x, this.playerX, 2.8, dt);
+      summon.rig.root.position.z = THREE.MathUtils.damp(summon.rig.root.position.z, this.playerZ - 1.4, 2.8, dt);
+      return;
+    }
+    const dx = target.x - summon.rig.root.position.x;
+    const dz = target.z - summon.rig.root.position.z;
+    const dist = Math.hypot(dx, dz);
+    summon.rig.root.rotation.y = Math.atan2(dx, dz);
+    if (dist > 1.55) {
+      summon.rig.root.position.x += (dx / Math.max(0.001, dist)) * Math.min(dist, 7.2 * dt);
+      summon.rig.root.position.z += (dz / Math.max(0.001, dist)) * Math.min(dist, 7.2 * dt);
+    } else if (summon.attackCooldown <= 0) {
+      summon.attackCooldown = 0.72;
+      const packBonus = (this.activeUpgrades.t_pack ?? 0) > 0 ? 1.25 : 1;
+      this.summonDamageTargetId = target.id;
+      this.damageEnemy(target, Math.round(24 * packBonus), 2.5, summon.rig.root.position.x, summon.rig.root.position.z, false, false, 'magic');
+      this.summonDamageTargetId = -1;
+      this.spawnParticles(target.x, 0.8, target.z, 6, 0xa78bfa, 4.5);
+    }
+  }
+
   public cycleWeapon(dir = 1): void {
     const allOwned: WeaponId[] = this.saunfrdvUnlocked
       ? [...this.ownedWeapons, 'saunfrdv']
@@ -1303,10 +1401,23 @@ export class GameEngine {
     return computeRunStats(
       this.activeUpgrades,
       this.rushStacks,
-      this.wearableId,
+      this.equippedRelicIds(),
       this.fonStacks,
       this.jakshoStacks
     );
+  }
+
+  private equippedRelicIds(): WearableId[] {
+    return [this.wearableId, this.secondaryWearableId].filter((id): id is WearableId => id !== null);
+  }
+
+  private hasRelic(id: WearableId): boolean {
+    return this.wearableId === id || this.secondaryWearableId === id;
+  }
+
+  private canChangeRelicLoadout(): boolean {
+    return this.screen === 'paused' && this.waveRewardState !== 'none' &&
+      !this.enemies.some((enemy) => enemy.state !== 'ko' && enemy.state !== 'phase');
   }
 
   // --- In-World Wave & Boss Rewards + Portal Interaction ---
@@ -1314,11 +1425,19 @@ export class GameEngine {
   private enterWaveRewardPhase(): void {
     this.waveClearDelayTimer = 0;
     this.clearRewardProps();
-    this.clearObjectiveNodes();
+    // Limbo's puzzle is placed at wave start and remains active during combat.
+    if (this.mapId !== 2) this.clearObjectiveNodes();
     this.pedestalClaimed = false;
     this.chestOpened = false;
 
-    this.spawnObjectiveNodesForWaveClear(this.wave);
+    if (this.mapId !== 2 || this.objectiveNodes.length === 0) {
+      this.spawnObjectiveNodesForWaveClear(this.wave);
+    }
+    if (this.wave % 2 === 0) {
+      this.freeRelicRerolls += 1;
+      this.rejectedRelicIds.clear();
+      this.setBanner('FATE TURNS · FREE RELIC REROLL EARNED', 2.0);
+    }
 
     if (this.hasIncompleteObjective()) {
       this.waveRewardState = 'objective';
@@ -1342,8 +1461,10 @@ export class GameEngine {
       this.mapId,
       this.wave,
       this.ownedWeapons,
-      this.wearableId,
-      this.activeUpgrades
+      this.equippedRelicIds(),
+      this.activeUpgrades,
+      Math.random,
+      this.ownedWearables
     );
     const spacing = rewards.length > 5 ? 2.7 : 3.4;
     const xOffsets = rewards.map((_, i) => (i - (rewards.length - 1) / 2) * spacing);
@@ -1409,6 +1530,7 @@ export class GameEngine {
   }
 
   private spawnObjectiveNodesForWaveClear(wave: number): void {
+    this.puzzleShardAwarded = false;
     this.ritualProgress = 0;
     this.ritualRequired = 0;
     this.objectiveTitle = null;
@@ -1659,6 +1781,10 @@ export class GameEngine {
       if (this.ritualProgress >= this.ritualRequired) {
         this.limboUnlockedGates = Math.max(this.limboUnlockedGates, this.wave);
         this.syncLimboGateVisuals();
+        if (!this.puzzleShardAwarded) {
+          this.puzzleShardAwarded = true;
+          this.awardFateShard('Combat puzzle completed');
+        }
         if (!this.hasIncompleteObjective() && this.waveRewardState === 'objective') {
           this.revealWaveRewards();
           return true;
@@ -2074,17 +2200,11 @@ export class GameEngine {
       }
     } else if (reward.kind === 'wearable') {
       const nextWearable = reward.wearableId;
-      const prevWearable = this.wearableId;
       this.equipWearable(nextWearable);
-      if (prevWearable && prevWearable !== nextWearable) {
-        ped.reward = { kind: 'wearable', wearableId: prevWearable };
-        this.rebuildPedestalDisplay(ped);
-        this.setBanner(`SWAPPED TO ${WEARABLES[nextWearable].name.toUpperCase()}`, 2.0);
-      } else {
-        ped.claimed = true;
-        ped.sinking = true;
-        this.setBanner(`RELIC EQUIPPED · ${WEARABLES[nextWearable].name.toUpperCase()}`, 2.0);
-      }
+      ped.claimed = true;
+      ped.sinking = true;
+      const equipped = this.hasRelic(nextWearable);
+      this.setBanner(`${equipped ? 'RELIC EQUIPPED' : 'RELIC STORED'} · ${WEARABLES[nextWearable].name.toUpperCase()}`, 2.0);
     } else {
       const upId = reward.upgradeId;
       this.activeUpgrades[upId] = (this.activeUpgrades[upId] ?? 0) + 1;
@@ -2133,9 +2253,17 @@ export class GameEngine {
   }
 
   private equipWearable(id: WearableId | null): void {
-    this.wearableId = id;
-    this.playerRig.setWearable(id);
-    this.bansheeReady = id === 'banshees_veil';
+    if (!id) return;
+    if (!this.ownedWearables.includes(id)) this.ownedWearables.push(id);
+    if (this.hasRelic(id)) return;
+    if (!this.wearableId) this.wearableId = id;
+    else if (!this.secondaryWearableId) this.secondaryWearableId = id;
+    this.syncEquippedRelics();
+  }
+
+  private syncEquippedRelics(): void {
+    this.playerRig.setWearable(this.wearableId);
+    this.bansheeReady = this.hasRelic('banshees_veil');
     this.bansheeCooldown = 0;
     this.playerRig.setBansheeShieldActive(this.bansheeReady);
     this.jakshoStacks = 0;
@@ -2146,6 +2274,99 @@ export class GameEngine {
     this.spellbladeReady = false;
     this.sunfireTicks = 0;
     this.refreshPlayerDerivedStats();
+  }
+
+  public equipRelicInSlot(id: WearableId | null, slot: 0 | 1): boolean {
+    if (!this.canChangeRelicLoadout()) return false;
+    if (id && !this.ownedWearables.includes(id)) return false;
+    if (id && (slot === 0 ? this.secondaryWearableId : this.wearableId) === id) {
+      if (slot === 0) this.secondaryWearableId = this.wearableId;
+      else this.wearableId = this.secondaryWearableId;
+    }
+    if (slot === 0) this.wearableId = id;
+    else this.secondaryWearableId = id;
+    this.syncEquippedRelics();
+    this.setBanner(`${slot === 0 ? 'RELIC SLOT I' : 'RELIC SLOT II'} UPDATED`, 1.5);
+    this.emitHud();
+    return true;
+  }
+
+  public rerollRelicOffers(): boolean {
+    if (this.screen !== 'playing' || this.waveRewardState !== 'claiming') return false;
+    const relicPedestals = this.pedestals.filter((pedestal) => !pedestal.claimed && !pedestal.sinking && pedestal.reward.kind === 'wearable');
+    if (relicPedestals.length < 1) return false;
+    const useFree = this.freeRelicRerolls > 0;
+    if (!useFree && this.fateShards < 1) {
+      this.setBanner('NO FATE SHARDS · COMPLETE OBJECTIVES OR DEFEAT AN ELITE', 2.0);
+      return false;
+    }
+    const rejectedThisScreen = new Set<WearableId>([
+      ...this.rejectedRelicIds,
+      ...relicPedestals.map((pedestal) => (pedestal.reward as { kind: 'wearable'; wearableId: WearableId }).wearableId),
+    ]);
+    const pool = Object.values(WEARABLES).filter((relic) =>
+      !this.ownedWearables.includes(relic.id) && !rejectedThisScreen.has(relic.id)
+    );
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    if (pool.length === 0) {
+      this.setBanner('THE RELIQUARY HAS NOTHING NEW TO OFFER', 1.8);
+      return false;
+    }
+    if (useFree) this.freeRelicRerolls -= 1;
+    else this.fateShards -= 1;
+    // Never duplicate a relic in the same pair, even when fewer than two remain.
+    relicPedestals.slice(0, pool.length).forEach((pedestal, index) => {
+      const oldId = (pedestal.reward as { kind: 'wearable'; wearableId: WearableId }).wearableId;
+      this.rejectedRelicIds.add(oldId);
+      const next = pool[index];
+      if (!next) return;
+      pedestal.reward = { kind: 'wearable', wearableId: next.id };
+      this.rejectedRelicIds.add(next.id);
+      this.rebuildPedestalDisplay(pedestal);
+    });
+    this.setBanner(`RELIC OFFERS REROLLED · ${useFree ? 'FREE ROLL' : '1 FATE SHARD'}`, 2.0);
+    this.emitHud();
+    return true;
+  }
+
+  private awardFateShard(reason: string): void {
+    this.fateShards += 1;
+    this.spawnParticles(this.playerX, 1.2, this.playerZ, 10, 0xc4b5fd, 5.5);
+    this.setBanner(`FATE SHARD ACQUIRED · ${reason.toUpperCase()}`, 1.7);
+    this.emitHud();
+  }
+
+  public activateRelic(): boolean {
+    if (this.screen !== 'playing' || this.activeRelicCooldown > 0) return false;
+    const relic = this.equippedRelicIds().find((id) => id === 'hollow_hound_reliquary' || id === 'wardens_shard');
+    if (!relic) return false;
+    this.activeRelicCooldown = 18;
+    if (relic === 'hollow_hound_reliquary') {
+      this.relicSummon?.rig.dispose?.();
+      const rig = createEnemyRig('cinder_hound', this.textures);
+      rig.root.scale.setScalar(0.72);
+      rig.root.position.set(this.playerX - 1.1, 0, this.playerZ - 1.1);
+      this.scene.add(rig.root);
+      this.relicSummon = { rig, role: 'hound', life: 8.5, attackCooldown: 0.2 };
+      this.setBanner('HOLLOW HOUND ANSWERS THE CALL', 1.8);
+      this.spawnParticles(this.playerX, 1.0, this.playerZ, 18, 0xa78bfa, 7);
+    } else {
+      this.relicSummon?.rig.dispose?.();
+      const rig = createEnemyRig('obsidian_sentinel', this.textures);
+      rig.root.scale.setScalar(0.82);
+      rig.root.position.set(this.playerX + 1.2, 0, this.playerZ + 0.8);
+      this.scene.add(rig.root);
+      this.relicSummon = { rig, role: 'warden', life: 8.5, attackCooldown: 0.2 };
+      this.wardensShardBlock = true;
+      this.wardensShardTimer = 8.5;
+      this.setBanner("WARDEN'S SHARD TAKES ITS POST · ONE HIT WILL BE BLOCKED", 2.0);
+      this.spawnParticles(this.playerX, 1.0, this.playerZ, 18, 0x93c5fd, 7);
+    }
+    this.emitHud();
+    return true;
   }
 
   private claimShrine(shrine: ActiveShrine): void {
@@ -2206,6 +2427,9 @@ export class GameEngine {
       this.waveSpawned = 0;
       this.waveKills = 0;
       this.spawnTimer = 0.4;
+      this.bellLastDoorUsed = false;
+      this.perfectParryShardAwarded = false;
+      if (this.mapId === 2) this.spawnObjectiveNodesForWaveClear(this.wave);
       this.setBanner(`MAP ${this.mapId} · WAVE ${this.wave}/${MAPS[this.mapId].waves}`, 2.1);
       soundEngine.playWaveStart();
     }
@@ -2383,6 +2607,9 @@ export class GameEngine {
       this.waveKills = 0;
       this.isBossWave = false;
       this.spawnTimer = 0.45;
+      if (nextId === 2) this.spawnObjectiveNodesForWaveClear(this.wave);
+      this.bellLastDoorUsed = false;
+      this.perfectParryShardAwarded = false;
       this.setBanner(`MAP ${nextId}: ${mapSpec.name.toUpperCase()}`, 2.4);
       soundEngine.playWaveStart();
     }
@@ -2463,6 +2690,26 @@ export class GameEngine {
     // Full Run Reset! Only customization & bestScore persist
     this.ownedWeapons = ['sword'];
     this.wearableId = null;
+    this.secondaryWearableId = null;
+    this.ownedWearables = [];
+    this.fateShards = 0;
+    this.freeRelicRerolls = 0;
+    this.rejectedRelicIds.clear();
+    this.activeRelicCooldown = 0;
+    this.relicSummon?.rig.dispose?.();
+    this.relicSummon = null;
+    this.wardensShardBlock = false;
+    this.wardensShardTimer = 0;
+    this.bellLastDoorUsed = false;
+    this.perfectParryShardAwarded = false;
+    this.lastDamagedEnemyId = -1;
+    this.oathbreakerMarkedEnemyId = -1;
+    this.summonDamageTargetId = -1;
+    this.packEmpowered = false;
+    this.packEmpoweredAttack = false;
+    this.witchglassBonusTimer = 0;
+    this.lastConvergenceDamageType = null;
+    this.convergenceTimer = 0;
     this.activeUpgrades = {};
     this.violencePoints = 0;
     this.weaponParts = 0;
@@ -2555,6 +2802,7 @@ export class GameEngine {
     } else {
       this.isBossWave = false;
       this.spawnTimer = 0.25;
+      if (startMapId === 2) this.spawnObjectiveNodesForWaveClear(this.wave);
       this.setBanner(`MAP ${startMapId}: ${mapSpec.name.toUpperCase()} · WAVE 1/${mapSpec.waves}`, 2.4);
       soundEngine.playWaveStart();
     }
@@ -2595,6 +2843,9 @@ export class GameEngine {
     }
     this.enemies.length = 0;
     this.activeAttackTokens = 0;
+    if (this.relicSummon) { this.relicSummon.rig.dispose?.(); this.scene.remove(this.relicSummon.rig.root); this.relicSummon = null; }
+    this.wardensShardBlock = false;
+    this.wardensShardTimer = 0;
 
     for (const d of this.pickups) this.scene.remove(d.group);
     this.pickups.length = 0;
@@ -2708,7 +2959,8 @@ export class GameEngine {
     const pressed = (index: number) => Boolean(buttons[index] && !this.gamepadButtons[index]);
     const move = gamepadStick(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
     const aim = gamepadStick(pad.axes[2] ?? 0, pad.axes[3] ?? 0);
-    const modal = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+    const openModals = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'));
+    const modal = openModals[openModals.length - 1] ?? null;
     const inMenu = this.screen !== 'playing' || Boolean(modal);
 
     if (inMenu) {
@@ -2728,6 +2980,7 @@ export class GameEngine {
         (active ?? options[0]).click();
       } else if (pressed(1) || pressed(9)) {
         if (modal?.dataset.testid === 'customization-modal') options[0]?.click();
+        else if (modal?.dataset.testid === 'inventory-modal') modal.querySelector<HTMLButtonElement>('header button')?.click();
         else if (this.screen === 'paused') this.resume();
       }
     } else {
@@ -2748,6 +3001,7 @@ export class GameEngine {
         if (pressed(13)) this.usePotion();
         if (pressed(14)) this.cycleWeapon(-1);
         if (pressed(15)) this.cycleWeapon(1);
+        if (pressed(10)) this.activateRelic();
       }
     }
     this.gamepadButtons = buttons;
@@ -2864,6 +3118,7 @@ export class GameEngine {
     }
 
     this.updatePlayer(dt);
+    this.updateRelicSummon(dt);
     this.updateWearablePassives(dt);
     this.updateOrbitals(dt);
     this.updateWaveSpawner(dt);
@@ -2890,7 +3145,7 @@ export class GameEngine {
     }
 
     // Banshee's Veil Spell Shield recharge
-    if (this.wearableId === 'banshees_veil' && !this.bansheeReady) {
+    if (this.hasRelic('banshees_veil') && !this.bansheeReady) {
       this.bansheeCooldown -= dt;
       if (this.bansheeCooldown <= 0) {
         this.bansheeReady = true;
@@ -2912,7 +3167,7 @@ export class GameEngine {
     // Sunfire Aegis Immolate burn aura
     const stats = this.currentStats();
     const aliveEnemies = this.enemies.some((e) => e.state !== 'ko' && e.state !== 'phase');
-    if (this.wearableId === 'sunfire_aegis' && aliveEnemies) {
+    if (this.hasRelic('sunfire_aegis') && aliveEnemies) {
       this.sunfireTimer -= dt;
       if (this.sunfireTimer <= 0) {
         this.sunfireTimer = 0.6;
@@ -2936,7 +3191,7 @@ export class GameEngine {
     }
 
     // Jak'Sho, The Protean stacking Armor/MR + Voidborn Drain
-    if (this.wearableId === 'jaksho') {
+    if (this.hasRelic('jaksho')) {
       if (this.waveRewardState === 'none' && !this.portalActive && aliveEnemies) {
         this.jakshoTimer += dt;
         if (this.jakshoTimer >= 1.0) {
@@ -3017,7 +3272,7 @@ export class GameEngine {
       if (this.rushTimer <= 0) this.rushStacks = 0;
     }
 
-    const regen = computePlayerMods(this.activeUpgrades, this.wearableId).regen;
+    const regen = computePlayerMods(this.activeUpgrades, this.equippedRelicIds()).regen;
     if (regen > 0 && this.playerHp > 0) {
       this.playerHp = Math.min(this.playerMaxHp, this.playerHp + regen * dt);
     }
@@ -3160,12 +3415,26 @@ export class GameEngine {
       soundEngine.playDash();
       this.spawnParticles(this.playerX, 0.5, this.playerZ, 8, 0x93c5fd, 4.5);
 
-      if (this.wearableId === 'iceborn_gauntlet') {
+      if (this.hasRelic('iceborn_gauntlet')) {
         this.spellbladeReady = true;
       }
+      if (this.hasRelic('folded_map_elsewhere')) {
+        const destination = clampToArena({ x: this.playerX + dir.x * 4.8, z: this.playerZ + dir.z * 4.8 }, PLAYER_RADIUS + 0.15);
+        const resolved = this.mapId === 2
+          ? resolveCircleWallCollisions(destination, PLAYER_RADIUS, LIMBO_WALLS, this.limboUnlockedGates)
+          : destination;
+        this.playerX = resolved.x;
+        this.playerZ = resolved.z;
+        this.spawnParticles(this.playerX - dir.x * 1.1, 0.5, this.playerZ - dir.z * 1.1, 8, 0x67e8f9, 4.5);
+        this.spawnParticles(this.playerX, 0.5, this.playerZ, 10, 0x67e8f9, 5.5);
+      }
+      if (this.hasRelic('witchglass_lens') && this.enemies.some((enemy) =>
+        enemy.state === 'windup' && Math.hypot(enemy.x - this.playerX, enemy.z - this.playerZ) < 8
+      )) this.witchglassBonusTimer = Math.max(this.witchglassBonusTimer, 2.8);
       if ((this.activeUpgrades.c_phantom_dash ?? 0) > 0) {
         this.triggerAoeExplosion(this.playerX, this.playerZ, 3.0, 28, 0x818cf8, true, 'magic');
       }
+      if ((this.activeUpgrades.t_afterimages ?? 0) > 0) this.triggerAfterimageEcho();
       if ((this.activeUpgrades.c_reaper ?? 0) > 0) {
         this.fireHomingSoulBolts(2, 24);
       }
@@ -3344,6 +3613,8 @@ export class GameEngine {
       this.playerFacing = bestAngle;
     }
 
+    this.packEmpoweredAttack = this.packEmpowered && (this.activeUpgrades.t_pack ?? 0) > 0;
+    this.packEmpowered = false;
     this.attackPhase = 'windup';
     this.attackIsSecondary = isSecondary;
     this.attackPhaseTimer = move.windup;
@@ -3359,7 +3630,7 @@ export class GameEngine {
       if (overclock > 0) {
         this.primaryCooldown *= overclock >= 2 ? 0.45 : 0.65;
       }
-      if (this.wearableId === 'iceborn_gauntlet') {
+      if (this.hasRelic('iceborn_gauntlet')) {
         this.spellbladeReady = true;
       }
     } else {
@@ -3426,14 +3697,15 @@ export class GameEngine {
       }
     } else if (this.attackPhase === 'recovery' && this.attackPhaseTimer <= 0) {
       this.attackPhase = 'idle';
+      this.packEmpoweredAttack = false;
     }
   }
 
   private scalePlayerDamage(base: number): number {
-    const mods = computePlayerMods(this.activeUpgrades, this.wearableId);
+    const mods = computePlayerMods(this.activeUpgrades, this.equippedRelicIds());
     const rageMult = this.boostRageTimer > 0 ? 1.45 : 1.0;
     const tomeMult = 1 + (this.activeUpgrades.w_sanguine ?? 0) * 0.1;
-    const relicMult = this.wearableId === 'forge_heart' ? 1.1 : this.wearableId === 'slag_crown' ? 1.06 : 1;
+    const relicMult = (this.hasRelic('forge_heart') ? 1.1 : 1) * (this.hasRelic('slag_crown') ? 1.06 : 1);
     const lowHpMult = this.playerHp < this.playerMaxHp * 0.5 ? mods.lowHpDmgMult : 1;
     let critMult = 1;
     if (mods.crit > 0 && Math.random() < mods.crit) {
@@ -3441,7 +3713,9 @@ export class GameEngine {
       this.boostRageTimer = Math.max(this.boostRageTimer, mods.critRage);
       this.spawnDamagePopup(this.playerX, 2.3, this.playerZ, 'CRIT!', { color: '#fbbf24', fontSize: 13 });
     }
-    return Math.round(base * rageMult * tomeMult * relicMult * mods.dmgMult * lowHpMult * critMult);
+    const lensMult = this.witchglassBonusTimer > 0 ? 1.18 : 1;
+    const packMult = this.packEmpoweredAttack ? 1.22 : 1;
+    return Math.round(base * rageMult * tomeMult * relicMult * mods.dmgMult * lowHpMult * critMult * lensMult * packMult);
   }
 
   private resolveTargetPoint(maxDist = 14): { x: number; z: number } {
@@ -3506,6 +3780,74 @@ export class GameEngine {
         color,
       });
     };
+
+    if (this.weaponId === 'blackwake_bell') {
+      const range = this.attackIsSecondary ? 6.8 : 4.2;
+      if (this.attackIsSecondary) {
+        const dir = normalize2D(fx, fz);
+        for (const enemy of this.enemies) {
+          if (enemy.state === 'ko' || enemy.state === 'phase') continue;
+          const dx = enemy.x - this.playerX;
+          const dz = enemy.z - this.playerZ;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= range && (dx * dir.x + dz * dir.z) / Math.max(0.001, dist) > 0.78) {
+            this.damageEnemy(enemy, Math.round(dmg * 0.72), 9, this.playerX, this.playerZ, false, true, 'hybrid');
+            this.spawnParticles(enemy.x, 0.8, enemy.z, 5, 0xe2e8f0, 4.2);
+          }
+        }
+        this.spawnParticles(this.playerX + fx * 2.0, 0.8, this.playerZ + fz * 2.0, 18, 0xe2e8f0, 7.5);
+      } else {
+        this.triggerAoeExplosion(this.playerX, this.playerZ, range, Math.round(dmg * 0.82), 0xe2e8f0, true, 'hybrid');
+      }
+      return;
+    }
+
+    if (this.weaponId === 'penitents_chain' && this.attackIsSecondary) {
+      const targets = this.enemies.filter((enemy) => enemy.state !== 'ko' && enemy.state !== 'phase' && Math.hypot(enemy.x - this.playerX, enemy.z - this.playerZ) <= 8.5);
+      for (const enemy of targets) {
+        const boss = ENEMY_ARCHETYPES[enemy.kind].isBoss;
+        const towardPlayer = normalize2D(this.playerX - enemy.x, this.playerZ - enemy.z);
+        if (!boss) {
+          enemy.vx += towardPlayer.x * 7.5;
+          enemy.vz += towardPlayer.z * 7.5;
+          enemy.rootTimer = Math.max(enemy.rootTimer, 0.22);
+        } else {
+          enemy.rootTimer = Math.max(enemy.rootTimer, 0.28);
+        }
+        this.damageEnemy(enemy, Math.round(dmg * (boss ? 0.62 : 0.76)), boss ? 2.0 : 5.5, this.playerX, this.playerZ, false, false, move.damageType);
+      }
+      this.spawnParticles(this.playerX + fx * 2.5, 0.85, this.playerZ + fz * 2.5, 16, 0xcbd5e1, 7.2);
+      return;
+    }
+
+    if (this.weaponId === 'wyrmglass_mortar') {
+      if (this.attackIsSecondary) {
+        const playerMeteors = this.hazards.filter((hazard) => hazard.fromPlayer && hazard.isMeteor);
+        if (playerMeteors.length === 0) {
+          this.setBanner('NO WYRMGLASS SHARDS TO DETONATE', 1.0);
+        } else {
+          for (const hazard of playerMeteors) hazard.life = 0;
+        }
+      } else {
+        const target = this.resolveTargetPoint(15);
+        this.spawnHazardPool(target.x, target.z, 2.65, 0xf97316, Math.round(dmg * 0.9), 1.25, true, true, false, 'magic');
+        this.spawnParticles(target.x, 0.4, target.z, 8, 0xfed7aa, 5.8);
+      }
+      return;
+    }
+
+    if (this.weaponId === 'coffin_nail_crossbow' && this.attackIsSecondary) {
+      let detonated = 0;
+      for (const enemy of this.enemies) {
+        if (enemy.state === 'ko' || enemy.state === 'phase' || enemy.rootTimer <= 0) continue;
+        enemy.rootTimer = 0;
+        this.damageEnemy(enemy, Math.round(dmg * 0.75), 3, this.playerX, this.playerZ, false, true, 'physical');
+        this.spawnParticles(enemy.x, 0.85, enemy.z, 7, 0xc4b5fd, 5.2);
+        detonated += 1;
+      }
+      if (detonated > 0) this.setBanner(`COFFIN NAILS DETONATED · ${detonated} PINNED`, 1.5);
+      return;
+    }
 
     if (
       this.behaviorId === 'sword' ||
@@ -3928,6 +4270,23 @@ export class GameEngine {
       }
     }
 
+    if (this.weaponId === 'oathbreaker_pike') {
+      if (this.attackIsSecondary && this.oathbreakerMarkedEnemyId === enemy.id) {
+        baseDamage = Math.round(baseDamage * 1.48);
+        this.oathbreakerMarkedEnemyId = -1;
+        this.spawnParticles(enemy.x, 1.0, enemy.z, 10, 0xfde68a, 6.0);
+      } else if (!this.attackIsSecondary) {
+        this.oathbreakerMarkedEnemyId = enemy.id;
+        this.spawnParticles(enemy.x, 1.0, enemy.z, 5, 0xfde68a, 4.0);
+      }
+    }
+    if (this.weaponId === 'coffin_nail_crossbow' && !this.attackIsSecondary && !ENEMY_ARCHETYPES[enemy.kind].isBoss) {
+      enemy.rootTimer = Math.max(enemy.rootTimer, 1.25);
+    }
+    if (this.weaponId === 'coffin_nail_crossbow' && !this.attackIsSecondary && ENEMY_ARCHETYPES[enemy.kind].isBoss) {
+      enemy.coreExposedTimer = Math.max(enemy.coreExposedTimer, 0.28);
+    }
+
     const elemRank = this.activeUpgrades.w_elemental ?? 0;
     const pierceRank = this.activeUpgrades.w_pierce ?? 0;
     const result = computeEnemyDamage({
@@ -3970,7 +4329,36 @@ export class GameEngine {
 
     const prevSatanPart = this.satanPart;
     enemy.hp -= result.damage;
-    const lifesteal = computePlayerMods(this.activeUpgrades, this.wearableId).lifesteal;
+    if ((this.activeUpgrades.t_fractures ?? 0) > 0) {
+      enemy.fractureStacks += 1;
+      if (enemy.fractureStacks >= 6) {
+        enemy.fractureStacks = 0;
+        if (ENEMY_ARCHETYPES[enemy.kind].isBoss) {
+          enemy.coreExposedTimer = Math.max(enemy.coreExposedTimer, 0.9);
+          this.spawnDamagePopup(enemy.x, 2.5, enemy.z, 'ARMOR FRACTURED', { color: '#e2e8f0', fontSize: 11 });
+        } else {
+          const shardDamage = Math.max(7, Math.round(result.damage * 0.28));
+          enemy.hp -= shardDamage;
+          this.spawnDamagePopup(enemy.x, 2.15, enemy.z, `+${shardDamage}`, { color: '#cbd5e1', fontSize: 11 });
+          this.spawnParticles(enemy.x, 0.9, enemy.z, 12, 0xe2e8f0, 7);
+        }
+      }
+    }
+    if ((this.activeUpgrades.t_convergence ?? 0) > 0 && damageType !== 'true' && this.convergenceTimer <= 0) {
+      if (this.lastConvergenceDamageType && this.lastConvergenceDamageType !== damageType) {
+        this.convergenceTimer = 1.15;
+        const burstDamage = Math.max(6, Math.round(result.damage * 0.32));
+        this.spawnParticles(enemy.x, 1.0, enemy.z, 13, 0x67e8f9, 7.4);
+        for (const nearby of this.enemies) {
+          if (nearby.id === enemy.id || nearby.state === 'ko' || nearby.state === 'phase') continue;
+          if (Math.hypot(nearby.x - enemy.x, nearby.z - enemy.z) <= 3.4) {
+            this.damageEnemy(nearby, burstDamage, 2.5, enemy.x, enemy.z, false, true, 'magic');
+          }
+        }
+      }
+      this.lastConvergenceDamageType = damageType;
+    }
+    const lifesteal = computePlayerMods(this.activeUpgrades, this.equippedRelicIds()).lifesteal;
     if (lifesteal > 0 && this.playerHp > 0) {
       this.playerHp = Math.min(this.playerMaxHp, this.playerHp + result.damage * lifesteal);
     }
@@ -4078,6 +4466,13 @@ export class GameEngine {
 
     const spec = ENEMY_ARCHETYPES[enemy.kind];
     this.kills += 1;
+    if (enemy.id === this.summonDamageTargetId && (this.activeUpgrades.t_pack ?? 0) > 0) {
+      this.packEmpowered = true;
+      this.setBanner('PACK HUNT · NEXT ATTACK EMPOWERED', 1.5);
+    }
+    if (['anchor_lord', 'demon_lord', 'demon_tyrant', 'frost_tyrant', 'high_demon', 'void_reaper'].includes(enemy.kind)) {
+      this.awardFateShard('Named elite defeated');
+    }
     this.noHitKills += 1;
     this.waveKills += 1;
     this.combo += 1;
@@ -4094,7 +4489,7 @@ export class GameEngine {
       this.spawnParticles(enemy.x, 0.8, enemy.z, 14, 0xff6b00, 7);
     }
 
-    const killMods = computePlayerMods(this.activeUpgrades, this.wearableId);
+    const killMods = computePlayerMods(this.activeUpgrades, this.equippedRelicIds());
     if (killMods.killHeal > 0) {
       this.playerHp = Math.min(this.playerMaxHp, this.playerHp + killMods.killHeal);
     }
@@ -4450,11 +4845,18 @@ export class GameEngine {
   private startBossEncounter(): void {
     const mapSpec = MAPS[this.mapId];
     this.isBossWave = true;
+    this.bellLastDoorUsed = false;
+    this.perfectParryShardAwarded = false;
     const boss = this.spawnEnemyAt(mapSpec.bossKind, 0, -16.5);
     soundEngine.playBossRoar();
     this.cameraTrauma = 0.45;
     this.setBanner(`BOSS: ${mapSpec.bossName.toUpperCase()}`, 3.0);
     this.spawnParticles(boss.x, 1.5, boss.z, 28, mapSpec.accentHex, 10);
+    if (this.mapId === 5) {
+      this.spawnEnemyAt('cultist_empowered', -7.5, -8.5);
+      this.spawnEnemyAt('demon_suicider', 7.5, -8.5);
+      this.setBanner('THE FALLEN DUELIST · CULTISTS ENTER THE ARENA', 3.4);
+    }
     this.emitHud();
   }
 
@@ -4528,6 +4930,7 @@ export class GameEngine {
       navWaypoint: null,
       navTimer: 0,
       navGateState: -1,
+      fractureStacks: 0,
     };
     this.enemies.push(enemy);
     return enemy;
@@ -4666,7 +5069,7 @@ export class GameEngine {
 
       const chillMult = e.chillTimer > 0 ? 0.6 : 1.0;
       const frozenHeartSlow =
-        this.wearableId === 'frozen_heart' && dist <= 6.0 ? 0.78 : 1.0;
+        this.hasRelic('frozen_heart') && dist <= 6.0 ? 0.78 : 1.0;
       const bossEnraged = Boolean(spec.isBoss && e.hp < e.maxHp * 0.55);
       const effSpeed = spec.speed * e.speedMult * chillMult * frozenHeartSlow * (bossEnraged ? 1.24 : 1.0);
 
@@ -4821,7 +5224,7 @@ export class GameEngine {
             this.activeAttackTokens += 1;
           }
           e.state = 'windup';
-          e.stateTimer = spec.windupTime / frozenHeartSlow;
+          e.stateTimer = (spec.isBoss ? Math.max(spec.windupTime, e.kind === 'boss_satan' ? 1.05 : 0.92) : spec.windupTime) / frozenHeartSlow;
           e.facing = desiredFacing;
           e.attackVariant = 'normal';
 
@@ -4920,6 +5323,42 @@ export class GameEngine {
         e.stateTimer -= dt;
         e.rig.weaponArm.rotation.x = -1.25;
         e.rig.bodyGroup.rotation.x = e.attackVariant === 'charge' || e.attackVariant === 'leap' ? -0.25 : -0.14;
+        if (spec.isBoss) {
+          // Individual anticipation poses make each boss attack legible before its floor tell.
+          switch (e.kind) {
+            case 'boss_hellhound':
+              e.rig.bodyGroup.rotation.x = -0.3;
+              e.rig.weaponArm.rotation.x = -1.62;
+              break;
+            case 'boss_guardian':
+              e.rig.bodyGroup.rotation.x = -0.2;
+              e.rig.weaponArm.rotation.x = -1.78;
+              break;
+            case 'boss_golem':
+              e.rig.bodyGroup.rotation.x = -0.34;
+              e.rig.weaponArm.rotation.x = -1.95;
+              break;
+            case 'boss_dragon':
+              e.rig.bodyGroup.rotation.x = -0.28;
+              e.rig.weaponArm.rotation.x = -0.62;
+              if (e.rig.wingGroup) e.rig.wingGroup.rotation.x = -0.42;
+              break;
+            case 'boss_skeleton3':
+              e.rig.bodyGroup.rotation.x = -0.22;
+              e.rig.weaponArm.rotation.x = -1.56;
+              break;
+            case 'boss_cain':
+              e.rig.bodyGroup.rotation.x = -0.28;
+              e.rig.bodyGroup.rotation.z = Math.sin(e.facing) * 0.16;
+              e.rig.weaponArm.rotation.x = -1.72;
+              break;
+            case 'boss_satan':
+              e.rig.bodyGroup.rotation.x = -0.31;
+              e.rig.weaponArm.rotation.x = -1.9;
+              if (e.rig.wingGroup) e.rig.wingGroup.rotation.x = -0.58;
+              break;
+          }
+        }
         e.rig.setHitFlash(
           Math.floor(e.stateTimer * 18) % 2 === 0,
           e.kind === 'zombie_bomber'
@@ -5049,7 +5488,7 @@ export class GameEngine {
             this.spawnParticles(e.x, 0.3, e.z, 10, 0x84cc16, 5.5);
           }
           e.state = 'recover';
-          e.stateTimer = spec.isBoss ? (bossEnraged ? 0.14 : 0.2) : 0.26;
+          e.stateTimer = spec.isBoss ? (bossEnraged ? 0.52 : 0.68) : 0.26;
           e.attackCooldown = spec.cooldown * (bossEnraged ? 0.68 : 1.0);
           if (e.hasToken) {
             e.hasToken = false;
@@ -5078,7 +5517,7 @@ export class GameEngine {
           if (e.rig.laserLine) e.rig.laserLine.visible = false;
           e.rig.bodyGroup.rotation.x = 0;
           e.state = 'recover';
-          e.stateTimer = spec.hasWeakPoint ? (spec.isBoss ? 0.38 : 0.52) : spec.isBoss ? (bossEnraged ? 0.14 : 0.2) : 0.24;
+          e.stateTimer = spec.hasWeakPoint ? (spec.isBoss ? 0.76 : 0.52) : spec.isBoss ? (bossEnraged ? 0.55 : 0.74) : 0.24;
           e.attackCooldown = spec.cooldown * (bossEnraged ? 0.68 : 1.0);
           if (spec.hasWeakPoint) e.coreExposedTimer = 1.4;
           if (e.hasToken) {
@@ -5091,6 +5530,7 @@ export class GameEngine {
         e.vz *= Math.exp(-10 * dt);
         e.rig.weaponArm.rotation.x = THREE.MathUtils.damp(e.rig.weaponArm.rotation.x, 0, 10, dt);
         e.rig.bodyGroup.rotation.x = THREE.MathUtils.damp(e.rig.bodyGroup.rotation.x, 0, 10, dt);
+        e.rig.bodyGroup.rotation.z = THREE.MathUtils.damp(e.rig.bodyGroup.rotation.z, 0, 10, dt);
         e.stateTimer -= dt;
         if (e.stateTimer <= 0) e.state = 'chase';
       }
@@ -5191,7 +5631,11 @@ export class GameEngine {
       3.4
     );
 
-    if (nextPart === 3) {
+    if (nextPart === 2) {
+      this.spawnEnemyAt('imp', -8.0, -5.5);
+      this.spawnEnemyAt('high_demon', 8.0, -5.5);
+      this.setBanner('LORD OF THE ABYSS · WINGED HUNTERS DESCEND', 3.0);
+    } else if (nextPart === 3) {
       this.spawnEnemyAt('anchor_lord', -8.0, -6.0);
       this.spawnEnemyAt('anchor_lord', 8.0, -6.0);
     } else if (nextPart === 4) {
@@ -5220,14 +5664,22 @@ export class GameEngine {
           mesh: nodeMesh,
         });
       }
+      this.spawnEnemyAt('cult_spirit', -7.0, 6.5);
+      this.spawnEnemyAt('vengeful_spirit', 7.0, 6.5);
+      this.setBanner('ARCHITECT OF SIN · RITUALISTS MOVE TO THE SEALS', 3.0);
     } else if (nextPart === 5) {
       if (this.arena.abyssRing) {
         this.arena.abyssRing.visible = true;
       }
-      if (this.enemies.filter((x) => x.state !== 'ko').length < 3) {
-        this.spawnEnemyAt('demon_suicider', -7, -4);
-        this.spawnEnemyAt('demon_suicider', 7, -4);
-      }
+      const activeAdds = this.enemies.filter((enemy) => enemy.kind !== 'boss_satan' && enemy.state !== 'ko' && enemy.state !== 'phase').length;
+      const addWave: EnemyKind[] = ['demon_suicider', 'high_demon', 'demon_suicider', 'cultist_empowered'];
+      const availableSlots = Math.max(0, 4 - activeAdds);
+      addWave.slice(0, availableSlots).forEach((kind, index) => {
+        const x = index % 2 === 0 ? -7.0 : 7.0;
+        const z = index < 2 ? -4.0 : 5.5;
+        this.spawnEnemyAt(kind, x, z);
+      });
+      this.setBanner('THE TRUE DEVIL · FINAL HOST OF THE DAMNED', 3.0);
     }
     this.emitHud();
   }
@@ -5692,6 +6144,13 @@ export class GameEngine {
     soundEngine.playAttack(kind === 'enemy_sniper' ? 'sniper' : kind === 'enemy_arrow' ? 'crossbow' : 'pistol', false);
   }
 
+  private getGroundHeight(x: number, z: number, fallback = 0): number {
+    this.bloodRaycaster.set(new THREE.Vector3(x, 12, z), new THREE.Vector3(0, -1, 0));
+    this.bloodRaycaster.far = 24;
+    const hit = this.bloodRaycaster.intersectObjects(this.arena.bloodGrounds, false)[0];
+    return hit?.point.y ?? fallback;
+  }
+
   private spawnHazardPool(
     x: number,
     z: number,
@@ -5710,7 +6169,8 @@ export class GameEngine {
       if (oldest) this.scene.remove(oldest.mesh);
     }
     const mesh = createAcidPoolMesh(radius, colorHex);
-    mesh.position.set(c.x, 0.03, c.z);
+    const groundY = this.getGroundHeight(c.x, c.z, 0);
+    mesh.position.set(c.x, groundY + 0.035, c.z);
     this.scene.add(mesh);
     this.hazards.push({
       x: c.x,
@@ -5727,6 +6187,7 @@ export class GameEngine {
       colorHex,
       mesh,
     });
+    this.spawnParticles(c.x, groundY + 0.08, c.z, 7, colorHex, 4.4);
   }
 
   private updateHazards(dt: number): void {
@@ -5739,7 +6200,7 @@ export class GameEngine {
         if (h.life <= 0 && !h.detonated) {
           h.detonated = true;
           soundEngine.playExplosion();
-          this.spawnParticles(h.x, 1.2, h.z, 24, h.colorHex, 10);
+          this.spawnParticles(h.x, this.getGroundHeight(h.x, h.z, 0) + 0.22, h.z, 24, h.colorHex, 10);
           this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.38);
           if (h.fromPlayer) {
             for (const enemy of this.enemies) {
@@ -5773,6 +6234,7 @@ export class GameEngine {
           }
         }
         if (h.life <= 0) {
+          this.spawnParticles(h.x, this.getGroundHeight(h.x, h.z, 0) + 0.08, h.z, 5, h.colorHex, 4.1);
           this.scene.remove(h.mesh);
           this.hazards.splice(i, 1);
         }
@@ -5799,6 +6261,15 @@ export class GameEngine {
       soundEngine.playParrySuccess();
       this.spawnParticles(this.playerX, 1.2, this.playerZ, 20, 0xfacc15, 8.5);
       this.spawnDamagePopup(this.playerX, 2.2, this.playerZ, 'PARRY!', { color: '#facc15', fontSize: 16 });
+      if (!this.perfectParryShardAwarded && attacker && ENEMY_ARCHETYPES[attacker.kind].isBoss) {
+        this.perfectParryShardAwarded = true;
+        this.awardFateShard('Boss attack perfectly parried');
+      }
+      if ((this.activeUpgrades.t_counter_rites ?? 0) > 0) {
+        this.primaryCooldown = Math.max(0, this.primaryCooldown - 0.55);
+        this.secondaryCooldown = Math.max(0, this.secondaryCooldown - 0.55);
+        this.triggerAoeExplosion(this.playerX, this.playerZ, 2.8, 15 + (this.activeUpgrades.t_counter_rites ?? 0) * 4, 0xfacc15, true, 'magic');
+      }
       if (attacker && attacker.state !== 'ko') {
         if (attacker.kind === 'boss_dragon') {
           attacker.coreExposedTimer = 4.5;
@@ -5820,7 +6291,47 @@ export class GameEngine {
     }
 
     // Banshee's Veil Spell Shield Annul
-    if (this.wearableId === 'banshees_veil' && this.bansheeReady) {
+    if (this.wardensShardBlock && this.wardensShardTimer > 0) {
+      this.wardensShardBlock = false;
+      this.playerInvulnTimer = 0.35;
+      if (this.relicSummon?.role === 'warden') {
+        this.relicSummon.life = 0;
+      }
+      this.spawnParticles(this.playerX, 1.2, this.playerZ, 22, 0x93c5fd, 8.5);
+      this.spawnDamagePopup(this.playerX, 2.2, this.playerZ, 'WARDEN BLOCK!', { color: '#93c5fd', fontSize: 14 });
+      this.setBanner("WARDEN'S SHARD BLOCKED THE HIT", 1.4);
+      this.emitHud();
+      return;
+    }
+
+    if (this.hasRelic('bell_last_door') && !this.bellLastDoorUsed) {
+      const preview = computePlayerDamageTaken(
+        rawDamage,
+        this.blockTimer > 0,
+        this.boostShieldTimer > 0,
+        damageType,
+        this.currentStats().armorPct,
+        this.currentStats().mrPct
+      );
+      if (this.playerHp - preview.damage <= Math.max(8, this.playerMaxHp * 0.16)) {
+        this.bellLastDoorUsed = true;
+        const escape = normalize2D(this.playerX - sourceX, this.playerZ - sourceZ);
+        const safe = clampToArena({ x: this.playerX + escape.x * 4.2, z: this.playerZ + escape.z * 4.2 }, PLAYER_RADIUS + 0.2);
+        const resolved = this.mapId === 2
+          ? resolveCircleWallCollisions(safe, PLAYER_RADIUS, LIMBO_WALLS, this.limboUnlockedGates)
+          : safe;
+        this.playerX = resolved.x;
+        this.playerZ = resolved.z;
+        this.playerInvulnTimer = 0.85;
+        this.spawnParticles(sourceX, 1.0, sourceZ, 20, 0xfcd34d, 8);
+        this.spawnParticles(this.playerX, 1.0, this.playerZ, 16, 0xfcd34d, 7);
+        this.setBanner('THE LAST DOOR OPENS · FATE INTERVENES', 2.1);
+        this.emitHud();
+        return;
+      }
+    }
+
+    if (this.hasRelic('banshees_veil') && this.bansheeReady) {
       this.bansheeReady = false;
       this.bansheeCooldown = 14.0;
       this.playerInvulnTimer = 0.45;
@@ -5840,12 +6351,12 @@ export class GameEngine {
       return;
     }
 
-    if (this.wearableId === 'force_of_nature') {
+    if (this.hasRelic('force_of_nature')) {
       this.fonStacks = Math.min(4, this.fonStacks + 1);
       this.fonTimer = 6.0;
     }
 
-    const effectiveRaw = isDot && this.wearableId === 'force_of_nature' ? rawDamage * 0.75 : rawDamage;
+    const effectiveRaw = isDot && this.hasRelic('force_of_nature') ? rawDamage * 0.75 : rawDamage;
     const stats = this.currentStats();
     const result = computePlayerDamageTaken(
       effectiveRaw,
@@ -5883,7 +6394,7 @@ export class GameEngine {
     this.playerVz += push.z * (result.blocked ? 4 : 9);
 
     // Thornmail reflect & chill
-    if (this.wearableId === 'thornmail') {
+    if (this.hasRelic('thornmail')) {
       const reflectDmg = Math.round(18 + 30 * stats.armorPct);
       const target =
         attacker && attacker.state !== 'ko'
@@ -6749,9 +7260,15 @@ export class GameEngine {
       weaponId: this.weaponId,
       ownedWeapons: [...this.ownedWeapons],
       wearableId: this.wearableId,
+      equippedRelics: [this.wearableId, this.secondaryWearableId] as [WearableId | null, WearableId | null],
+      ownedRelics: [...this.ownedWearables],
+      fateShards: this.fateShards,
+      freeRelicRerolls: this.freeRelicRerolls,
+      activeRelicCooldown: Number(this.activeRelicCooldown.toFixed(1)),
+      activeRelicReady: this.equippedRelicIds().some((id) => id === 'hollow_hound_reliquary' || id === 'wardens_shard'),
       armorPct: stats.armorPct,
       mrPct: stats.mrPct,
-      bansheeShieldReady: this.wearableId === 'banshees_veil' && this.bansheeReady,
+      bansheeShieldReady: this.hasRelic('banshees_veil') && this.bansheeReady,
       jakshoStacks: this.jakshoStacks,
       fonStacks: this.fonStacks,
       spellbladeReady: this.spellbladeReady,

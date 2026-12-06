@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { CustomizationModal } from './components/CustomizationModal';
 import { GameHud } from './components/GameHud';
 import { GameOverModal, PauseModal, VictoryModal } from './components/Modals';
+import { InventoryModal } from './components/InventoryModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
 import { GameEngine } from './game/GameEngine';
 import { BASE_PLAYER_MAX_HP, MAPS, createDefaultCustomization } from './game/rules';
-import type { CharacterCustomization, HudSnapshot, MapId } from './game/types';
+import type { CharacterCustomization, HudSnapshot, MapId, WearableId } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   screen: 'title',
@@ -38,6 +39,12 @@ const INITIAL_HUD: HudSnapshot = {
   weaponId: 'sword',
   ownedWeapons: ['sword'],
   wearableId: null,
+  equippedRelics: [null, null],
+  ownedRelics: [],
+  fateShards: 0,
+  freeRelicRerolls: 0,
+  activeRelicCooldown: 0,
+  activeRelicReady: false,
   armorPct: 0,
   mrPct: 0,
   bansheeShieldReady: false,
@@ -83,13 +90,26 @@ export default function App() {
     createDefaultCustomization()
   );
   const [customOpen, setCustomOpen] = useState(false);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
 
   useEffect(() => {
-    document.body.dataset.modalOpen = customOpen ? 'true' : 'false';
+    document.body.dataset.modalOpen = customOpen || inventoryOpen ? 'true' : 'false';
     return () => {
       document.body.dataset.modalOpen = 'false';
     };
-  }, [customOpen]);
+  }, [customOpen, inventoryOpen]);
+
+  useEffect(() => {
+    if (!inventoryOpen) return;
+    const closeInventory = (event: KeyboardEvent) => {
+      if (event.code !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setInventoryOpen(false);
+    };
+    window.addEventListener('keydown', closeInventory, true);
+    return () => window.removeEventListener('keydown', closeInventory, true);
+  }, [inventoryOpen]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -156,6 +176,8 @@ export default function App() {
           onSelectWeapon={(id) => engineRef.current?.equipWeapon(id)}
           onInteract={() => engineRef.current?.interactNearest()}
           onStartNextWave={() => engineRef.current?.triggerNextWave()}
+          onActivateRelic={() => engineRef.current?.activateRelic()}
+          onRerollRelics={() => engineRef.current?.rerollRelicOffers()}
         />
       )}
 
@@ -171,6 +193,7 @@ export default function App() {
           onCycleWeapon={() => engineRef.current?.cycleWeapon(1)}
           onInteract={() => engineRef.current?.interactNearest()}
           onStartNextWave={() => engineRef.current?.triggerNextWave()}
+          onActivateRelic={() => engineRef.current?.activateRelic()}
         />
       )}
 
@@ -178,8 +201,18 @@ export default function App() {
         <PauseModal
           hud={hud}
           onResume={() => engineRef.current?.resume()}
-          onRestart={() => engineRef.current?.startNewRun()}
-          onTitle={() => engineRef.current?.returnToTitle()}
+          onRestart={() => { setInventoryOpen(false); engineRef.current?.startNewRun(); }}
+          onTitle={() => { setInventoryOpen(false); engineRef.current?.returnToTitle(); }}
+          onOpenInventory={() => setInventoryOpen(true)}
+        />
+      )}
+
+      {hud.screen === 'paused' && inventoryOpen && (
+        <InventoryModal
+          hud={hud}
+          canEditLoadout={hud.activeEnemyCount === 0 && hud.waveRewardState !== 'none'}
+          onEquipRelic={(id: WearableId | null, slot: 0 | 1) => engineRef.current?.equipRelicInSlot(id, slot)}
+          onClose={() => setInventoryOpen(false)}
         />
       )}
 

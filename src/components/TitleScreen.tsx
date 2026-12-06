@@ -119,8 +119,8 @@ export function TitleScreen({
         </div>
         {controlsOpen && (
           <div id="title-controls" className="mt-3 max-w-lg hud-plate p-3 text-[11px] leading-relaxed text-slate-200">
-            <p><strong className="text-amber-200">Keyboard:</strong> WASD move · mouse aim · C/V or mouse buttons attack · Space dash · F parry · E interact · T next wave · R heal · Q/1–4 swap · Esc pause</p>
-            <p className="mt-2"><strong className="text-amber-200">Controller:</strong> sticks move/aim · X/RB attack · Y/RT heavy · B/LT dash · LB parry · A interact · D-pad up next wave, down heal, left/right swap · Start pause</p>
+            <p><strong className="text-amber-200">Keyboard:</strong> WASD move · mouse aim · C/V or mouse buttons attack · Space dash · F parry · E interact · X relic · T next wave · R heal · Q/1–4 swap · Esc pause, then Inventory</p>
+            <p className="mt-2"><strong className="text-amber-200">Controller:</strong> sticks move/aim · X/RB attack · Y/RT heavy · B/LT dash · LB parry · L3 relic · A interact · D-pad up next wave, down heal, left/right swap · Start pause</p>
             <p className="mt-2"><strong className="text-amber-200">Touch:</strong> enable Phone Controls and use the stick and action buttons.</p>
           </div>
         )}

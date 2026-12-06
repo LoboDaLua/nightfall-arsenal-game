@@ -3,11 +3,16 @@ import { applyPS1VertexSnap } from './ps1Shaders';
 import type { MapId } from './types';
 
 const COLORS: Record<MapId, { mist: number; particles: number; shaft: number }> = {
-  1: { mist: 0x7d7aab, particles: 0xc6b7ef, shaft: 0xffb76b },
-  2: { mist: 0x6a98a6, particles: 0x9fe5df, shaft: 0x6dd6d0 },
-  3: { mist: 0x9b5555, particles: 0xff8a4c, shaft: 0xff6548 },
-  4: { mist: 0x90b9cc, particles: 0xd7f2ff, shaft: 0x80ceff },
-  5: { mist: 0x985465, particles: 0xff647d, shaft: 0xff5275 },
+  // Ritual Grounds: restrained sickly green around the corrupted growth.
+  1: { mist: 0x64765a, particles: 0xa3b879, shaft: 0xb2c47a },
+  // Limbo: violet-black supernatural haze with pale spectral highlights.
+  2: { mist: 0x625b86, particles: 0xb8a8df, shaft: 0x8b7bd1 },
+  // Violence: blood-red ambient influence and ember accents.
+  3: { mist: 0x743b42, particles: 0xe16a57, shaft: 0xff6548 },
+  // Treachery: cold blue ambient light and icy cyan reflections.
+  4: { mist: 0x557b98, particles: 0xb8dced, shaft: 0x80ceff },
+  // The Awakening: deep purple shadows, edged with restrained infernal rose.
+  5: { mist: 0x483a69, particles: 0xa78bca, shaft: 0xe87991 },
 };
 
 const MAX_RAIN_DROPS = 1800;

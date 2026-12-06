@@ -12,6 +12,8 @@ interface GameHudProps {
   onSelectWeapon: (id: WeaponId) => void;
   onInteract: () => void;
   onStartNextWave: () => void;
+  onActivateRelic: () => void;
+  onRerollRelics: () => void;
 }
 
 function Cooldown({ label, ratio, color }: { label: string; ratio: number; color: string }) {
@@ -26,7 +28,7 @@ function Cooldown({ label, ratio, color }: { label: string; ratio: number; color
 }
 
 export function GameHud({
-  hud, onToggleMute, onToggleTouch, onPause, onUsePotion, onSelectWeapon, onInteract, onStartNextWave,
+  hud, onToggleMute, onToggleTouch, onPause, onUsePotion, onSelectWeapon, onInteract, onStartNextWave, onActivateRelic, onRerollRelics,
 }: GameHudProps) {
   const weapon = WEAPONS[hud.weaponId];
   const wearable = hud.wearableId ? WEARABLES[hud.wearableId] : null;
@@ -107,6 +109,8 @@ export function GameHud({
 
       <div className="hud-status">
         {wearable && <span data-testid="hud-wearable" title={wearable.passiveDesc} style={{ color: wearable.accentHex }}>{wearable.name}</span>}
+        {hud.equippedRelics[1] && <span title={WEARABLES[hud.equippedRelics[1]].passiveDesc} style={{ color: WEARABLES[hud.equippedRelics[1]].accentHex }}>{WEARABLES[hud.equippedRelics[1]].name}</span>}
+        <span className="text-violet-200" title="Fate Shards used for relic rerolls">FATE {hud.fateShards}</span>
         {hud.bansheeShieldReady && <span>VEIL READY</span>}
         {hud.jakshoStacks > 0 && <span>JAK x{hud.jakshoStacks}</span>}
         {hud.fonStacks > 0 && <span>FON x{hud.fonStacks}</span>}
@@ -146,6 +150,11 @@ export function GameHud({
             <div data-testid="hud-parry"><Cooldown label="F" ratio={hud.parryCooldownRatio} color="#fde047" /></div>
             <Cooldown label={hud.maxDashCharges > 1 ? `DASH ${hud.dashCharges}` : 'DASH'} ratio={hud.dashCooldownRatio} color="#a5b4fc" />
           </div>
+          {hud.activeRelicReady && (
+            <button type="button" className="hud-action pointer-events-auto" onClick={(event) => { event.currentTarget.blur(); onActivateRelic(); }} title="Activate equipped summon relic (X)">
+              [X] RELIC {hud.activeRelicCooldown > 0 ? `${Math.ceil(hud.activeRelicCooldown)}s` : 'READY'}
+            </button>
+          )}
         </div>
       )}
 
@@ -161,6 +170,11 @@ export function GameHud({
               <button type="button" className="hud-action pointer-events-auto" onClick={(event) => { event.currentTarget.blur(); onInteract(); }}>[E] {hud.nearbyPrompt.actionLabel}</button>
             )}
           </div>
+        )}
+        {!hud.touchControlsEnabled && hud.waveRewardState === 'claiming' && (
+          <button type="button" data-testid="relic-reroll-btn" className="hud-action pointer-events-auto" onClick={(event) => { event.currentTarget.blur(); onRerollRelics(); }}>
+            [R] Reroll Relics · {hud.freeRelicRerolls > 0 ? `${hud.freeRelicRerolls} FREE` : `${hud.fateShards} SHARDS`}
+          </button>
         )}
         {!hud.touchControlsEnabled && (hud.waveRewardState === 'claiming' || hud.waveRewardState === 'ready') && (
           <button type="button" data-testid="next-wave-btn" className="hud-action pointer-events-auto" onClick={(event) => { event.currentTarget.blur(); onStartNextWave(); }}>

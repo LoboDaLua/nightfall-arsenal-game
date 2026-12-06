@@ -14,6 +14,7 @@ interface TouchControlsProps {
   onCycleWeapon: () => void;
   onInteract: () => void;
   onStartNextWave: () => void;
+  onActivateRelic: () => void;
 }
 
 export function TouchControls({
@@ -27,6 +28,7 @@ export function TouchControls({
   onCycleWeapon,
   onInteract,
   onStartNextWave,
+  onActivateRelic,
 }: TouchControlsProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const pointerIdRef = useRef<number | null>(null);
@@ -175,6 +177,17 @@ export function TouchControls({
           Parry
         </button>
 
+        {hud.activeRelicReady && (
+          <button
+            type="button"
+            aria-label="Activate relic ability"
+            onPointerDown={(e) => { e.preventDefault(); onActivateRelic(); }}
+            onClick={(e) => { if (e.detail === 0) onActivateRelic(); }}
+            className="ps1-button col-span-2 h-8 rounded-lg text-[9px] font-black uppercase tracking-wider text-violet-200 border-violet-400"
+          >
+            Relic {hud.activeRelicCooldown > 0 ? `${Math.ceil(hud.activeRelicCooldown)}s` : 'Ready'}
+          </button>
+        )}
         <button
           type="button"
           aria-label="Dash"

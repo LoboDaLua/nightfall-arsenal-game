@@ -1,42 +1,55 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Nightfall
 
-# Run and deploy your AI Studio app
+Nightfall is a low-poly, PS1-inspired arena horror game built with React, Three.js and Vite. The project uses procedural geometry and animation for its player, enemies, weapons, bosses and environments.
 
-This contains everything you need to run your app locally.
+## Run locally
 
-View your app in AI Studio: https://ai.studio/apps/d59c95ba-491c-47f2-bd3b-40f4d66d6165
+**Prerequisite:** Node.js 22 or newer.
 
-## Run Locally
+```bash
+npm install
+npm run dev
+```
 
-**Prerequisites:**  Node.js
+Open the local URL printed by Vite. Useful project commands:
 
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```bash
+npm test       # game rule and progression tests
+npm run lint   # TypeScript validation
+npm run build  # production build
+npm run preview
+```
 
 ## Controls
 
-- Keyboard and mouse: WASD to move, mouse to aim, left/right mouse or C/V to attack (J/K also work), Space to dash, F to parry, E to interact, T for the next wave (G also works), R to heal (H also works), Q or 1–4 to switch weapons, and Escape to pause.
-- Standard gamepad: left stick to move, right stick to aim, X/RB for primary, Y/RT for secondary, B/LT to dash, LB to parry, A to interact, D-pad up for the next wave, down to heal, left/right to switch weapons, and Start to pause. In menus, use the D-pad or left stick to select and A to confirm.
-- Touch: enable Phone Controls on the title screen or HUD. Use the virtual stick and action buttons.
+- **Keyboard and mouse:** WASD to move, mouse to aim, left/right mouse or C/V to attack (J/K also work), Space to dash, F to parry, E to interact, **X to activate an equipped summon relic**, T for the next wave (G also works), R to heal (H also works), Q or 1–4 to switch weapons, and Escape to pause. Open **Inventory** from the pause menu to inspect weapons, relics, tomes and run statistics.
+- **Standard gamepad:** left stick to move, right stick to aim, X/RB for primary, Y/RT for secondary, B/LT to dash, LB to parry, **left-stick click to activate an equipped summon relic**, A to interact, D-pad up for the next wave, down to heal, left/right to switch weapons, and Start to pause. In menus, use the D-pad or left stick to select and A to confirm.
+- **Touch:** enable Phone Controls on the title screen or HUD. Use the virtual stick and action buttons; the relic action appears when an active relic is equipped.
 
 The 3D scene is rendered at up to 640 × 480 with nearest-neighbor scaling for a retro look; the interface remains at screen resolution.
 
-The compact HUD shows essential combat information; detailed defenses, relics and score are available on the pause screen. In Limbo, enemies navigate around walls and closed gates, and projectiles are stopped by them. Gates open as their waves are cleared.
+## Progression and inventory
 
-## Atmosphere and models
+The current catalog contains **55 weapons, 46 relics and 49 tomes**. Each wave offers weapons, relics and tomes through reward pedestals. The player can carry any number of collected relics but equip exactly two. Relic changes are limited to safe reward intervals and are available through the Inventory screen. The screen includes weapon records, relic storage and loadout slots, tome ranks, and a run summary.
 
-Each realm has its own distance-fog tint, low-opacity instanced light cones, drifting mist and sparse embers or snow. These are inexpensive approximations, not true volumetric lighting. Arena borders and trees are also instanced. All game models are generated in code from low-poly geometry; no external 3D model assets are required. The player, zombies, spiders, imps, hounds, dragon, and several other creatures have procedural movement. The Violence and Treachery realms now use a Scolopendra enemy in place of the tree and ice mimics: its thirteen overlapping armor plates, twenty-six articulated legs, feelers, mandibles, and tail animate with a travelling scuttle wave, while a short red-telegraphed dash gives it a venomous close-range attack.
+Relic rewards can be rerolled independently of weapon and tome offers. One free reroll is earned every other cleared wave; additional rerolls spend Fate Shards. Shards are awarded for completing a Limbo combat puzzle, defeating designated named elites and performing a perfect boss parry. Rejected relics are excluded from the current reward-screen reroll pool.
 
-In the first realm, fog intensifies in wave 2, rain begins in wave 3, becomes heavier in wave 4, and turns to blood in wave 5. The rain field follows the camera and varies its streaks and drop positions; its ambience follows the mute setting, and some blood drops leave small, bounded floor stains. Combat uses pooled trails and brief impact lights; blood sprays in the direction of impact and leaves bounded floor stains as droplets land, blending with the ground texture. Nearby environment splatters are also bounded. Interest rings render over nearby occluders to remain visible.
+Five new weapon concepts, five tomes and five relics have been added. The new tomes support dash echoes, summon coordination, armor fractures, parry cooldown reduction and alternating-damage synergies. Hollow Hound and Warden summon relics use **X** as their shared active ability.
 
-Procedural techniques include editing [BufferGeometry](https://threejs.org/docs/pages/BufferGeometry.html) vertices for torn silhouettes and using [ExtrudeGeometry](https://threejs.org/docs/pages/ExtrudeGeometry.html) for cloaks, wings and blades; flat-shaded materials and the PS1 vertex snap keep them consistent with the renderer.
+## Combat and boss readability
 
-Progression offers 50 weapons, 41 relics and 44 tomes. Each cleared wave raises 5–7 pedestals (2–3 weapons, 2 relics, and a mix of weapon and character tomes) and boss shrines offer 4 character evolutions. Weapon variants reuse a core weapon's attack logic with their own stats, model and sound; relics and tomes add modifiers such as lifesteal, regeneration, crits, kill heals and kill explosions. Realm-themed reward choices include relics with defensive and utility bonuses and tomes for damage, speed, haste, resistance and healing. Tome and relic bonuses stack; Armor and Magic Resist remain capped at 45%.
+Limbo's puzzle objectives now appear during active wave combat. Enemy spawns continue while the player works through the objective, and completion grants a Fate Shard. Floor hazards resolve their height against the arena's walkable ground surfaces and use aligned spawn, impact and expiry effects.
 
-An experimental screen-space light-scattering pass can be enabled by adding `?godrays=1` to the game URL. It uses bright pixels near a projected brazier as an approximate occlusion mask and costs an extra scene target and full-screen passes; it is off by default. A short title-screen GPU-timer test at 640 × 480 on a GeForce GTX 980 measured median frame GPU times of 1.66 ms without the pass (52 samples) and 1.33 ms with it (45 samples). This noisy, single-device result does not establish a performance improvement or guarantee playability on other hardware; benchmark during combat on the target device before enabling it.
+Boss attacks use longer anticipation windows and recovery time. Satan retains the five named parts from the original campaign, with distinct phase add groups, anchor defenders and the four-seal objective in the Architect of Sin phase. The final phase uses a capped mixed add wave.
+
+## Visual direction
+
+The game retains low-poly geometry, flat shading, nearest-neighbor presentation and restrained effects. Realm atmosphere now has stronger palette separation: corrupted green in Ritual Grounds, supernatural violet in Limbo, blood-red lighting in Violence, cold blue lighting in Treachery, and deep purple shadows in The Awakening. Combat effects remain short-lived and chunky so attack tells and floor hazards stay legible.
+
+Each realm has fog, drifting mist and sparse particles. Limbo enemies navigate around walls and closed gates, and projectiles are stopped by them. The Violence and Treachery realms use the Scolopendra enemy with thirteen overlapping armor plates, twenty-six articulated legs, feelers, mandibles and tail animation. A short red-telegraphed dash gives it a venomous close-range attack.
+
+An experimental screen-space light-scattering pass can be enabled by adding `?godrays=1` to the game URL. It is off by default. Benchmark during combat on the target device before enabling it.
+
+## Validation notes
+
+The game logic and UI changes are source-level updates. Run `npm install`, then `npm test`, `npm run lint` and `npm run build` locally to validate against the installed dependency versions. The project archive used for this implementation did not include `node_modules`.
