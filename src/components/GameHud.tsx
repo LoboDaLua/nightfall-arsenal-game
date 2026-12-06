@@ -1,4 +1,4 @@
-import { FlaskConical, Heart, Pause, Smartphone, Volume2, VolumeX } from 'lucide-react';
+import { Backpack, FlaskConical, Heart, PawPrint, Pause, Smartphone, Volume2, VolumeX } from 'lucide-react';
 import { WEAPONS, WEARABLES } from '../game/rules';
 import type { HudSnapshot, WeaponId } from '../game/types';
 import { WeaponIcon } from './WeaponIcon';
@@ -12,8 +12,9 @@ interface GameHudProps {
   onSelectWeapon: (id: WeaponId) => void;
   onInteract: () => void;
   onStartNextWave: () => void;
-  onActivateRelic: () => void;
+  onOpenInventory: () => void;
   onRerollRelics: () => void;
+  onUseRelicAbility: () => void;
 }
 
 function Cooldown({ label, ratio, color }: { label: string; ratio: number; color: string }) {
@@ -28,10 +29,10 @@ function Cooldown({ label, ratio, color }: { label: string; ratio: number; color
 }
 
 export function GameHud({
-  hud, onToggleMute, onToggleTouch, onPause, onUsePotion, onSelectWeapon, onInteract, onStartNextWave, onActivateRelic, onRerollRelics,
+  hud, onToggleMute, onToggleTouch, onPause, onUsePotion, onSelectWeapon, onInteract, onStartNextWave, onOpenInventory, onRerollRelics, onUseRelicAbility,
 }: GameHudProps) {
   const weapon = WEAPONS[hud.weaponId];
-  const wearable = hud.wearableId ? WEARABLES[hud.wearableId] : null;
+  const wearables = hud.equippedWearables.map((id) => WEARABLES[id]).filter(Boolean);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / Math.max(1, hud.maxHp)));
   const shieldRatio = hud.maxShieldHp > 0 ? Math.max(0, Math.min(1, hud.shieldHp / hud.maxShieldHp)) : 0;
   const bossRatio = hud.bossMaxHp > 0 ? Math.max(0, Math.min(1, hud.bossHp / hud.bossMaxHp)) : 0;
@@ -108,9 +109,9 @@ export function GameHud({
       </div>
 
       <div className="hud-status">
-        {wearable && <span data-testid="hud-wearable" title={wearable.passiveDesc} style={{ color: wearable.accentHex }}>{wearable.name}</span>}
-        {hud.equippedRelics[1] && <span title={WEARABLES[hud.equippedRelics[1]].passiveDesc} style={{ color: WEARABLES[hud.equippedRelics[1]].accentHex }}>{WEARABLES[hud.equippedRelics[1]].name}</span>}
-        <span className="text-violet-200" title="Fate Shards used for relic rerolls">FATE {hud.fateShards}</span>
+        {wearables.map((wearable, index) => <span key={wearable.id} data-testid={index === 0 ? 'hud-wearable' : `hud-wearable-${index + 1}`} title={wearable.passiveDesc} style={{ color: wearable.accentHex }}>R{index + 1} · {wearable.name}</span>)}
+        <span className="hud-fate" title="Fate Shards available for relic rerolls">FATE {hud.fateShards}</span>
+        {hud.freeRelicRerolls > 0 && <span className="hud-fate-free">FREE REROLL ×{hud.freeRelicRerolls}</span>}
         {hud.bansheeShieldReady && <span>VEIL READY</span>}
         {hud.jakshoStacks > 0 && <span>JAK x{hud.jakshoStacks}</span>}
         {hud.fonStacks > 0 && <span>FON x{hud.fonStacks}</span>}
@@ -150,15 +151,14 @@ export function GameHud({
             <div data-testid="hud-parry"><Cooldown label="F" ratio={hud.parryCooldownRatio} color="#fde047" /></div>
             <Cooldown label={hud.maxDashCharges > 1 ? `DASH ${hud.dashCharges}` : 'DASH'} ratio={hud.dashCooldownRatio} color="#a5b4fc" />
           </div>
-          {hud.activeRelicReady && (
-            <button type="button" className="hud-action pointer-events-auto" onClick={(event) => { event.currentTarget.blur(); onActivateRelic(); }} title="Activate equipped summon relic (X)">
-              [X] RELIC {hud.activeRelicCooldown > 0 ? `${Math.ceil(hud.activeRelicCooldown)}s` : 'READY'}
-            </button>
-          )}
         </div>
       )}
 
       <div className={`hud-context ${hud.touchControlsEnabled ? 'hud-context-touch' : ''}`}>
+        <div className="hud-context-tools pointer-events-auto">
+          {hud.equippedWearables.includes('hollow_hound_reliquary') && !hud.touchControlsEnabled && <button type="button" className="hud-action hud-relic-ability" onClick={onUseRelicAbility} disabled={hud.relicAbilityCooldown > 0} title="Summon the Hollow Hound (B / R3)"><PawPrint size={14}/> {hud.relicAbilityCooldown > 0 ? `HOUND ${Math.ceil(hud.relicAbilityCooldown)}s` : 'SUMMON HOUND · B / R3'}</button>}
+          <button type="button" className="hud-action" onClick={onOpenInventory} title="Open inventory"><Backpack size={14}/> INVENTORY</button>
+        </div>
         {hud.nearbyPrompt && (
           <div className="hud-prompt hud-plate" data-testid="nearby-prompt">
             <div>
@@ -172,8 +172,8 @@ export function GameHud({
           </div>
         )}
         {!hud.touchControlsEnabled && hud.waveRewardState === 'claiming' && (
-          <button type="button" data-testid="relic-reroll-btn" className="hud-action pointer-events-auto" onClick={(event) => { event.currentTarget.blur(); onRerollRelics(); }}>
-            [R] Reroll Relics · {hud.freeRelicRerolls > 0 ? `${hud.freeRelicRerolls} FREE` : `${hud.fateShards} SHARDS`}
+          <button type="button" className="hud-action hud-reroll pointer-events-auto" onClick={(event) => { event.currentTarget.blur(); onRerollRelics(); }}>
+            REROLL RELICS · {hud.freeRelicRerolls > 0 ? `FREE ${hud.freeRelicRerolls}` : `${hud.fateShards} SHARDS`}
           </button>
         )}
         {!hud.touchControlsEnabled && (hud.waveRewardState === 'claiming' || hud.waveRewardState === 'ready') && (

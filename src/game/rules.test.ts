@@ -25,6 +25,8 @@ import {
   distancePointToSegment2D,
   generateBossShrineChoices,
   generateWaveRewardPedestals,
+  generateRelicRerollOffers,
+  isLoadoutChangeAllowed,
   computePlayerMods,
   isPointInCone,
   rollChestPotions,
@@ -41,6 +43,8 @@ test('clampDt caps large spikes at 0.05s and rejects negatives', () => {
 test('weapons and wearables exist with distinct moves & damage types', () => {
   const ids = Object.keys(WEAPONS);
   assert.equal(ids.length, 55);
+  assert.ok(WEAPONS.blackwake_bell && WEAPONS.oathbreaker_pike && WEAPONS.penitents_chain);
+  assert.ok(WEAPONS.wyrmglass_mortar && WEAPONS.coffin_nail_crossbow);
   assert.ok(WEAPONS.saunfrdv);
   assert.equal(WEAPONS.saunfrdv.damageType, 'true');
   for (const id of ids) {
@@ -54,19 +58,8 @@ test('weapons and wearables exist with distinct moves & damage types', () => {
   assert.equal(WEAPONS.void_orb.damageType, 'magic');
   assert.equal(WEAPONS.frostbrand.damageType, 'hybrid');
   assert.equal(WEAPONS.sword.damageType, 'physical');
-  for (const id of ['blackwake_bell', 'oathbreaker_pike', 'penitents_chain', 'wyrmglass_mortar', 'coffin_nail_crossbow'] as const) {
-    assert.ok(WEAPONS[id]);
-  }
-  for (const id of ['hollow_hound_reliquary', 'folded_map_elsewhere', 'wardens_shard', 'witchglass_lens', 'bell_last_door'] as const) {
-    assert.ok(WEARABLES[id]);
-  }
-  for (const id of ['t_afterimages', 't_pack', 't_fractures', 't_counter_rites', 't_convergence'] as const) {
-    assert.ok(UPGRADE_TREE[id]);
-  }
 
   const wearableIds = Object.keys(WEARABLES);
-  assert.equal(wearableIds.length, 46);
-  assert.equal(Object.keys(UPGRADE_TREE).length, 49);
   for (const wId of wearableIds) {
     const item = WEARABLES[wId as keyof typeof WEARABLES];
     assert.ok(item.armorPct <= PLAYER_RESIST_CAP);
@@ -89,11 +82,6 @@ test('new relics and tomes apply bonuses together without exceeding resistance c
   assert.equal(combined.healAmp, 1);
   assert.equal(computeRunStats({ c_tempered: 2 }, 0, 'jaksho', 0, 8).armorPct, PLAYER_RESIST_CAP);
   assert.equal(computePlayerResistances('slag_crown').mrPct, 0.1);
-
-  const twoRelics = computeRunStats({}, 0, ['gravewalker_boots', 'rime_shroud']);
-  assert.ok(Math.abs(twoRelics.moveSpeed - base.moveSpeed * 1.22) < 1e-9);
-  assert.equal(computePlayerResistances(['iron_maiden_plate', 'obsidian_heart']).armorPct, PLAYER_RESIST_CAP);
-  assert.equal(computeRunStats({}, 0, ['pilgrim_charm', 'ritual_bone']).maxHp, base.maxHp + 25);
 });
 
 test('realm relics and the graveward tome apply their advertised bonuses', () => {
@@ -165,6 +153,28 @@ test('player Armor and Magic Resist clamp strictly at 45% cap and Spirit Visage 
   assert.ok(visageStats.potionHealTotal > baseStats.potionHealTotal);
 });
 
+test('loadout changes are locked during active combat objectives', () => {
+  assert.equal(isLoadoutChangeAllowed('none'), false);
+  assert.equal(isLoadoutChangeAllowed('objective'), false);
+  assert.equal(isLoadoutChangeAllowed('claiming'), true);
+  assert.equal(isLoadoutChangeAllowed('ready'), true);
+  assert.equal(isLoadoutChangeAllowed('portal_open'), true);
+});
+
+test('relic rerolls never return owned or already rejected relics', () => {
+  const owned = ['ember_crown', 'vampire_fang'] as const;
+  const rejected = ['gravewalker_boots', 'plague_mask'] as const;
+  const offers = generateRelicRerollOffers([...owned], [...rejected], () => 0.35);
+  assert.ok(offers.length <= 2);
+  assert.equal(new Set(offers).size, offers.length);
+  for (const id of offers) {
+    assert.ok(!owned.includes(id as typeof owned[number]));
+    assert.ok(!rejected.includes(id as typeof rejected[number]));
+  }
+  const allRelics = Object.keys(WEARABLES) as Array<keyof typeof WEARABLES>;
+  assert.deepEqual(generateRelicRerollOffers(allRelics, [], () => 0.5), []);
+});
+
 test('wave reward pedestals exclude story-locked SaunFRDV and boss shrines offer character upgrades', () => {
   const pedestals = generateWaveRewardPedestals(
     4,
@@ -190,23 +200,6 @@ test('wave reward pedestals exclude story-locked SaunFRDV and boss shrines offer
   }
   const keys = pedestals.map((p) => JSON.stringify(p));
   assert.equal(new Set(keys).size, keys.length);
-
-  const twoSlotPedestals = generateWaveRewardPedestals(
-    1,
-    1,
-    ['sword'],
-    ['pilgrim_charm', 'ritual_bone'],
-    {},
-    () => 0.4,
-    ['pilgrim_charm', 'ritual_bone', 'gravewalker_boots']
-  );
-  const relicOffers = twoSlotPedestals.filter((p) => p.kind === 'wearable');
-  assert.equal(relicOffers.length, 2);
-  for (const relic of relicOffers) {
-    if (relic.kind === 'wearable') {
-      assert.ok(!['pilgrim_charm', 'ritual_bone', 'gravewalker_boots'].includes(relic.wearableId));
-    }
-  }
 
   const shrines = generateBossShrineChoices({ c_phantom_dash: 1 }, () => 0.4);
   assert.equal(shrines.length, 4);

@@ -16,7 +16,6 @@ export function PauseModal({ hud, onResume, onRestart, onTitle, onOpenInventory 
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-title"
-      data-testid="pause-modal"
     >
       <div className="ps1-panel w-full max-w-sm p-6 text-center">
         <h2
@@ -31,7 +30,7 @@ export function PauseModal({ hud, onResume, onRestart, onTitle, onOpenInventory 
         <div className="mt-3 text-xs leading-relaxed text-slate-300 tabular-nums" data-testid="hud-resists">
           ARM {Math.round(hud.armorPct * 100)}% · MR {Math.round(hud.mrPct * 100)}%
           <br />
-          {hud.wearableId ? `Relic: ${WEARABLES[hud.wearableId].name}` : 'Relic: Empty'} · Score {hud.score}
+          {hud.equippedWearables.length ? `Relics: ${hud.equippedWearables.map((id) => WEARABLES[id].name).join(' / ')}` : 'Relics: Empty'} · Score {hud.score}
         </div>
         <div className="mt-5 flex flex-col gap-3">
           <button
@@ -41,11 +40,7 @@ export function PauseModal({ hud, onResume, onRestart, onTitle, onOpenInventory 
           >
             Resume
           </button>
-          <button
-            type="button"
-            onClick={onOpenInventory}
-            className="ps1-button py-3 text-sm font-black tracking-widest uppercase text-amber-200 border-amber-500 cursor-pointer"
-          >
+          <button type="button" onClick={onOpenInventory} className="ps1-button py-3 text-sm font-black tracking-widest uppercase text-amber-200 cursor-pointer">
             Inventory
           </button>
           <button

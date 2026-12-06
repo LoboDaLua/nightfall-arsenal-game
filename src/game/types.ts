@@ -258,11 +258,6 @@ export type UpgradeNodeId =
   | 'w_glass_blade'
   | 'w_headhunter'
   | 'w_dread_focus'
-  | 't_afterimages'
-  | 't_pack'
-  | 't_fractures'
-  | 't_counter_rites'
-  | 't_convergence'
   // Character Evolution Tree (offered on boss clear shrines)
   | 'c_awakening'
   | 'c_phantom_dash'
@@ -286,7 +281,12 @@ export type UpgradeNodeId =
   | 'c_glass_cannon'
   | 'c_stoneskin'
   | 'c_fleet_footed'
-  | 'c_martyr';
+  | 'c_martyr'
+  | 't_afterimages'
+  | 't_pack'
+  | 't_fractures'
+  | 't_counter_rites'
+  | 't_convergence';
 
 export interface UpgradeNodeSpec {
   id: UpgradeNodeId;
@@ -471,12 +471,12 @@ export interface HudSnapshot {
   weaponId: WeaponId;
   ownedWeapons: WeaponId[];
   wearableId: WearableId | null;
-  equippedRelics: [WearableId | null, WearableId | null];
-  ownedRelics: WearableId[];
+  equippedWearables: WearableId[];
+  ownedWearables: WearableId[];
+  collectedWeapons: WeaponId[];
   fateShards: number;
   freeRelicRerolls: number;
-  activeRelicCooldown: number;
-  activeRelicReady: boolean;
+  relicAbilityCooldown: number;
   armorPct: number;
   mrPct: number;
   bansheeShieldReady: boolean;

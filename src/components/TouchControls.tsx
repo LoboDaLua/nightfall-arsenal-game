@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { PawPrint, RefreshCw } from 'lucide-react';
 import { WEAPONS } from '../game/rules';
 import type { HudSnapshot } from '../game/types';
 import { WeaponIcon } from './WeaponIcon';
@@ -14,7 +15,8 @@ interface TouchControlsProps {
   onCycleWeapon: () => void;
   onInteract: () => void;
   onStartNextWave: () => void;
-  onActivateRelic: () => void;
+  onRerollRelics: () => void;
+  onUseRelicAbility: () => void;
 }
 
 export function TouchControls({
@@ -28,7 +30,8 @@ export function TouchControls({
   onCycleWeapon,
   onInteract,
   onStartNextWave,
-  onActivateRelic,
+  onRerollRelics,
+  onUseRelicAbility,
 }: TouchControlsProps) {
   const padRef = useRef<HTMLDivElement>(null);
   const pointerIdRef = useRef<number | null>(null);
@@ -115,6 +118,30 @@ export function TouchControls({
           </button>
         )}
 
+        {hud.waveRewardState === 'claiming' && (
+          <button
+            type="button"
+            onPointerDown={(e) => { e.preventDefault(); onRerollRelics(); }}
+            onClick={(e) => { if (e.detail === 0) onRerollRelics(); }}
+            disabled={hud.freeRelicRerolls <= 0 && hud.fateShards <= 0}
+            className="pointer-events-auto ps1-button px-3 py-1 text-[10px] font-black uppercase tracking-wider text-violet-200 border-violet-400"
+          >
+            <RefreshCw size={11} className="inline mr-1"/> Reroll Relics · {hud.freeRelicRerolls > 0 ? 'Free' : hud.fateShards}
+          </button>
+        )}
+
+        {hud.equippedWearables.includes('hollow_hound_reliquary') && (
+          <button
+            type="button"
+            onPointerDown={(e) => { e.preventDefault(); onUseRelicAbility(); }}
+            onClick={(e) => { if (e.detail === 0) onUseRelicAbility(); }}
+            disabled={hud.relicAbilityCooldown > 0}
+            className="pointer-events-auto ps1-button px-3 py-1 text-[10px] font-black uppercase tracking-wider text-amber-200 border-amber-400"
+          >
+            <PawPrint size={11} className="inline mr-1"/> {hud.relicAbilityCooldown > 0 ? `Hound ${Math.ceil(hud.relicAbilityCooldown)}s` : 'Summon Hound'}
+          </button>
+        )}
+
         {(hud.waveRewardState === 'claiming' || hud.waveRewardState === 'ready') && (
           <button
             type="button"
@@ -177,17 +204,6 @@ export function TouchControls({
           Parry
         </button>
 
-        {hud.activeRelicReady && (
-          <button
-            type="button"
-            aria-label="Activate relic ability"
-            onPointerDown={(e) => { e.preventDefault(); onActivateRelic(); }}
-            onClick={(e) => { if (e.detail === 0) onActivateRelic(); }}
-            className="ps1-button col-span-2 h-8 rounded-lg text-[9px] font-black uppercase tracking-wider text-violet-200 border-violet-400"
-          >
-            Relic {hud.activeRelicCooldown > 0 ? `${Math.ceil(hud.activeRelicCooldown)}s` : 'Ready'}
-          </button>
-        )}
         <button
           type="button"
           aria-label="Dash"

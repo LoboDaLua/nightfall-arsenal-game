@@ -1,55 +1,61 @@
 # Nightfall
 
-Nightfall is a low-poly, PS1-inspired arena horror game built with React, Three.js and Vite. The project uses procedural geometry and animation for its player, enemies, weapons, bosses and environments.
+Nightfall is a low-poly, PS1-inspired arena action game built with React, TypeScript and Three.js. It combines wave combat, weapon builds, relics, tomes, map objectives and boss encounters.
+
+## Requirements
+
+- Node.js 20.19+ or 22.12+
+- npm
 
 ## Run locally
-
-**Prerequisite:** Node.js 22 or newer.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite. Useful project commands:
+Vite prints the local development URL after startup.
+
+## Commands
 
 ```bash
-npm test       # game rule and progression tests
-npm run lint   # TypeScript validation
-npm run build  # production build
-npm run preview
+npm run dev      # Start the development server
+npm run build    # Create a production build
+npm run lint     # Run the TypeScript check
+npm test         # Run game logic tests
+npm run preview  # Preview the production build
 ```
 
 ## Controls
 
-- **Keyboard and mouse:** WASD to move, mouse to aim, left/right mouse or C/V to attack (J/K also work), Space to dash, F to parry, E to interact, **X to activate an equipped summon relic**, T for the next wave (G also works), R to heal (H also works), Q or 1–4 to switch weapons, and Escape to pause. Open **Inventory** from the pause menu to inspect weapons, relics, tomes and run statistics.
-- **Standard gamepad:** left stick to move, right stick to aim, X/RB for primary, Y/RT for secondary, B/LT to dash, LB to parry, **left-stick click to activate an equipped summon relic**, A to interact, D-pad up for the next wave, down to heal, left/right to switch weapons, and Start to pause. In menus, use the D-pad or left stick to select and A to confirm.
-- **Touch:** enable Phone Controls on the title screen or HUD. Use the virtual stick and action buttons; the relic action appears when an active relic is equipped.
+| Action | Keyboard / mouse | Gamepad |
+|---|---|---|
+| Move | WASD | Left stick |
+| Aim | Mouse | Right stick |
+| Primary attack | Left mouse / J | X / RB |
+| Secondary attack | Right mouse / K | Y / RT |
+| Dash | Space | B / LT |
+| Parry | F | LB |
+| Interact | E | A |
+| Next wave | T or G | D-pad up |
+| Heal | R or H | D-pad down |
+| Change weapon | Q or 1–4 | D-pad left / right |
+| Summon relic ally | B | Right-stick press |
+| Pause | Escape | Start |
 
-The 3D scene is rendered at up to 640 × 480 with nearest-neighbor scaling for a retro look; the interface remains at screen resolution.
+Touch controls can be enabled from the title-screen settings or the in-game HUD.
 
-## Progression and inventory
+## Game systems
 
-The current catalog contains **55 weapons, 46 relics and 49 tomes**. Each wave offers weapons, relics and tomes through reward pedestals. The player can carry any number of collected relics but equip exactly two. Relic changes are limited to safe reward intervals and are available through the Inventory screen. The screen includes weapon records, relic storage and loadout slots, tome ranks, and a run summary.
+- Five realms with distinct arenas, enemy pools, lighting and atmosphere.
+- Wave-based combat with in-wave objectives and reward pedestals.
+- Three weapon loadout slots, a two-slot relic loadout and an inventory for collected weapons, relics and tomes.
+- Relic rerolls use free charges and Fate Shards.
+- Five Satan phases with reinforcement waves, attack tells and phase-specific mechanics.
+- Procedural low-poly models, pixel-aware rendering, pooled particles and surface-aligned floor effects.
 
-Relic rewards can be rerolled independently of weapon and tome offers. One free reroll is earned every other cleared wave; additional rerolls spend Fate Shards. Shards are awarded for completing a Limbo combat puzzle, defeating designated named elites and performing a perfect boss parry. Rejected relics are excluded from the current reward-screen reroll pool.
+## Rendering
 
-Five new weapon concepts, five tomes and five relics have been added. The new tomes support dash echoes, summon coordination, armor fractures, parry cooldown reduction and alternating-damage synergies. Hollow Hound and Warden summon relics use **X** as their shared active ability.
+The 3D scene uses a low internal resolution and nearest-neighbor scaling to preserve its retro presentation. Interface elements remain at the display resolution. Models are generated from procedural Three.js geometry; no external model pack is required.
 
-## Combat and boss readability
-
-Limbo's puzzle objectives now appear during active wave combat. Enemy spawns continue while the player works through the objective, and completion grants a Fate Shard. Floor hazards resolve their height against the arena's walkable ground surfaces and use aligned spawn, impact and expiry effects.
-
-Boss attacks use longer anticipation windows and recovery time. Satan retains the five named parts from the original campaign, with distinct phase add groups, anchor defenders and the four-seal objective in the Architect of Sin phase. The final phase uses a capped mixed add wave.
-
-## Visual direction
-
-The game retains low-poly geometry, flat shading, nearest-neighbor presentation and restrained effects. Realm atmosphere now has stronger palette separation: corrupted green in Ritual Grounds, supernatural violet in Limbo, blood-red lighting in Violence, cold blue lighting in Treachery, and deep purple shadows in The Awakening. Combat effects remain short-lived and chunky so attack tells and floor hazards stay legible.
-
-Each realm has fog, drifting mist and sparse particles. Limbo enemies navigate around walls and closed gates, and projectiles are stopped by them. The Violence and Treachery realms use the Scolopendra enemy with thirteen overlapping armor plates, twenty-six articulated legs, feelers, mandibles and tail animation. A short red-telegraphed dash gives it a venomous close-range attack.
-
-An experimental screen-space light-scattering pass can be enabled by adding `?godrays=1` to the game URL. It is off by default. Benchmark during combat on the target device before enabling it.
-
-## Validation notes
-
-The game logic and UI changes are source-level updates. Run `npm install`, then `npm test`, `npm run lint` and `npm run build` locally to validate against the installed dependency versions. The project archive used for this implementation did not include `node_modules`.
+The optional experimental light-scattering pass can be enabled with `?godrays=1`. It is disabled by default.

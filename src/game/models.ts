@@ -691,7 +691,7 @@ export interface PlayerRig {
   leftLeg: THREE.Mesh;
   rightLeg: THREE.Mesh;
   setWeapon: (id: WeaponId) => void;
-  setWearable: (id: WearableId | null) => void;
+  setWearable: (id: WearableId | null, secondaryId?: WearableId | null) => void;
   setBansheeShieldActive: (active: boolean) => void;
   setHitFlash: (active: boolean) => void;
   applyCustomization: (custom: CharacterCustomization) => void;
@@ -889,6 +889,9 @@ export function createPlayerRig(
   wearableAura.visible = false;
 
   const wearableGroup = new THREE.Group();
+  const secondaryWearableGroup = new THREE.Group();
+  secondaryWearableGroup.position.set(0.42, 0.18, 0.22);
+  secondaryWearableGroup.scale.setScalar(0.42);
   const frostFistMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.24, 0.24, 0.24),
     makeMat({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.9, roughness: 0.2 })
@@ -914,7 +917,7 @@ export function createPlayerRig(
   carriedCorpse.add(corpseBody, corpseHead);
   carriedCorpse.visible = false;
 
-  upperBody.add(torso, belt, buckle, cloakTail, pLeft, pRight, headGroup, leftArm, rightArm, carriedCorpse, wearableGroup);
+  upperBody.add(torso, belt, buckle, cloakTail, pLeft, pRight, headGroup, leftArm, rightArm, carriedCorpse, wearableGroup, secondaryWearableGroup);
   bodyGroup.add(leftLeg, rightLeg, upperBody, blockShield, parryRing, bansheeBubble);
   root.add(boostAura, wearableAura, orbitalGroup, createContactShadow(textures, 0.85));
 
@@ -923,7 +926,7 @@ export function createPlayerRig(
   for (const wid of weaponIds) weaponMeshes[wid] = createWeaponMesh(wid);
 
   let currentWeapon: WeaponId = 'sword';
-  let currentWearable: WearableId | null = null;
+  let currentWearables: Array<WearableId | null> = [null, null];
   weaponMount.add(weaponMeshes.sword);
 
   const applyCustomization = (custom: CharacterCustomization) => {
@@ -973,32 +976,36 @@ export function createPlayerRig(
   if (initialCustom) applyCustomization(initialCustom);
   else applyCustomization({ skinColor: '#f1d2bd', gender: 'neuter', clothing: 'shadow_cloak' });
 
-  const setWearable = (id: WearableId | null) => {
-    if (id === currentWearable) return;
-    currentWearable = id;
-    while (wearableGroup.children.length > 0) {
-      wearableGroup.remove(wearableGroup.children[0]);
-    }
-    frostFistMesh.visible = id === 'iceborn_gauntlet';
+  const setWearable = (id: WearableId | null, secondaryId: WearableId | null = null) => {
+    if (id === currentWearables[0] && secondaryId === currentWearables[1]) return;
+    currentWearables = [id, secondaryId === id ? null : secondaryId];
+    while (wearableGroup.children.length > 0) wearableGroup.remove(wearableGroup.children[0]);
+    while (secondaryWearableGroup.children.length > 0) secondaryWearableGroup.remove(secondaryWearableGroup.children[0]);
+    frostFistMesh.visible = id === 'iceborn_gauntlet' || secondaryId === 'iceborn_gauntlet';
     wearableAura.visible = false;
-    if (!id) return;
+    if (!id && !secondaryId) return;
 
-    const spec = WEARABLES[id];
-    const plateMat = makeMat({
+    const spec = id ? WEARABLES[id] : null;
+    const plateMat = spec ? makeMat({
       color: spec.accentInt,
       emissive: spec.accentInt,
       emissiveIntensity: 0.32,
       roughness: 0.35,
       metalness: 0.65,
-    });
+    }) : null;
 
-    if (id === 'sunfire_aegis' || id === 'frozen_heart') {
+    const auraId = id === 'sunfire_aegis' || id === 'frozen_heart'
+      ? id
+      : secondaryId === 'sunfire_aegis' || secondaryId === 'frozen_heart'
+      ? secondaryId
+      : null;
+    if (auraId) {
       const auraMat = wearableAura.material as THREE.MeshBasicMaterial;
-      auraMat.color.setHex(spec.accentInt);
+      auraMat.color.setHex(WEARABLES[auraId].accentInt);
       wearableAura.visible = true;
     }
 
-    if (id === 'thornmail') {
+    if (id === 'thornmail' && plateMat) {
       for (const sx of [-0.46, 0.46]) {
         const spike = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.3, 4), plateMat);
         spike.position.set(sx, 0.94, 0);
@@ -1008,18 +1015,32 @@ export function createPlayerRig(
       const plate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.34, 0.44), plateMat);
       plate.position.set(0, 0.49, 0);
       wearableGroup.add(plate);
-    } else if (id === 'force_of_nature') {
+    } else if (id === 'force_of_nature' && plateMat) {
       const cape = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.85, 0.08), plateMat);
       cape.position.set(0, 0.36, -0.32);
       cape.rotation.x = 0.16;
       wearableGroup.add(cape);
-    } else if (id === 'jaksho') {
+    } else if (id === 'jaksho' && plateMat) {
       const carapace = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), plateMat);
       carapace.scale.set(1.2, 1.1, 0.85);
       carapace.position.set(0, 0.5, -0.14);
       wearableGroup.add(carapace);
-    } else {
+    } else if (spec && plateMat) {
       addRelicShape(wearableGroup, spec.shape, plateMat);
+    }
+
+    if (secondaryId) {
+      const secondarySpec = WEARABLES[secondaryId];
+      const secondaryMat = makeMat({
+        color: secondarySpec.accentInt,
+        emissive: secondarySpec.accentInt,
+        emissiveIntensity: 0.42,
+        roughness: 0.35,
+        metalness: 0.65,
+      });
+      const charm = new THREE.Group();
+      addRelicShape(charm, secondarySpec.shape, secondaryMat);
+      secondaryWearableGroup.add(charm);
     }
   };
 
@@ -1050,7 +1071,7 @@ export function createPlayerRig(
     },
     setWearable,
     setBansheeShieldActive: (active: boolean) => {
-      bansheeBubble.visible = active && currentWearable === 'banshees_veil';
+      bansheeBubble.visible = active && currentWearables.includes('banshees_veil');
     },
     setHitFlash: (active: boolean) => {
       for (const m of flashables) {
@@ -1490,21 +1511,41 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     mane.rotation.x = Math.PI / 2;
     mane.position.set(0, 0.88, 0.55);
 
-    updateAnimation = addQuadrupedLegs(bodyGroup, furMat, 0.32, 0.5, 0.65, 0.12);
-
-    for (const hx of [-0.34, 0, 0.34]) {
+    const animateLegs = addQuadrupedLegs(bodyGroup, furMat, 0.32, 0.5, 0.65, 0.12);
+    const headRigs: Array<{ group: THREE.Group; jaw: THREE.Group; phase: number }> = [];
+    let houndClock = 0;
+    for (const [index, hx] of [-0.34, 0, 0.34].entries()) {
+      const headRig = new THREE.Group();
+      const headY = hx === 0 ? 1.12 : 0.96;
+      headRig.position.set(hx, headY, 0.95);
       const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), furMat);
       head.scale.set(0.8, 0.8, 1.2);
-      head.position.set(hx, hx === 0 ? 1.12 : 0.96, 0.95);
+      const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.13, 0.3), furMat);
+      muzzle.position.set(0, -0.05, 0.2);
       const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.05), emberMat);
-      eyes.position.set(hx, head.position.y + 0.04, 1.2);
-      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.08, 0.28), emberMat);
-      jaw.position.set(hx, head.position.y - 0.12, 1.14);
+      eyes.position.set(0, 0.04, 0.25);
+      const jaw = new THREE.Group();
+      jaw.position.set(0, -0.105, 0.16);
+      const jawPlate = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.08, 0.28), emberMat);
+      jawPlate.position.set(0, -0.035, 0.08);
+      jaw.add(jawPlate);
       const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.27, 4), furMat);
-      horn.position.set(hx, head.position.y + 0.23, 0.9);
+      horn.position.set(0, 0.23, -0.05);
       horn.rotation.x = -0.35;
-      bodyGroup.add(head, eyes, jaw, horn);
+      headRig.add(head, muzzle, eyes, jaw, horn);
+      bodyGroup.add(headRig);
+      headRigs.push({ group: headRig, jaw, phase: index * 2.1 });
     }
+    updateAnimation = (dt, moving) => {
+      animateLegs(dt, moving);
+      houndClock += dt;
+      for (const head of headRigs) {
+        const breath = Math.sin(houndClock * 3.2 + head.phase) * 0.035;
+        head.group.rotation.x = (moving ? -0.08 : 0) + breath;
+        head.group.rotation.z = Math.sin(houndClock * 1.8 + head.phase) * 0.035;
+        head.jaw.rotation.x = Math.max(0, Math.sin(houndClock * 5.4 + head.phase)) * 0.16;
+      }
+    };
 
     bodyGroup.add(torso, mane, weaponArm);
     root.add(createContactShadow(textures, 2.85));
@@ -1567,12 +1608,20 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       legs.push(leg);
     }
     let gait = 0;
+    let satanMotion = 0;
     updateAnimation = (dt, moving) => {
-      if (moving) gait += dt * 4.5;
+      gait += dt * (moving ? 4.8 : 1.2);
+      satanMotion += dt;
       legs.forEach((leg, index) => {
-        const target = moving ? Math.sin(gait) * (index === 0 ? 0.28 : -0.28) : 0;
+        const target = moving ? Math.sin(gait) * (index === 0 ? 0.28 : -0.28) : Math.sin(satanMotion * 1.1 + index) * 0.025;
         leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, target, 8, dt);
       });
+      if (wingGroup) {
+        const breath = Math.sin(satanMotion * 1.65) * 0.035;
+        wingGroup.rotation.x = breath + (moving ? -0.06 : 0);
+        wingGroup.rotation.z = Math.sin(satanMotion * 0.8) * 0.035;
+      }
+      sternum.scale.y = 1.4 + Math.sin(satanMotion * 4.2) * 0.1;
     };
     const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.36, 0.92, 6), skinMat);
     chest.position.y = 1.05;
@@ -1596,6 +1645,34 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       talon.position.set(x, 0.57, 0.12);
       bodyGroup.add(talon);
     }
+
+    // Layered black-metal shoulder guards and rib plates break up the torso silhouette.
+    const shoulderLeft = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), obsidianMat);
+    shoulderLeft.scale.set(1.25, 0.82, 1.1);
+    shoulderLeft.position.set(-0.62, 1.55, -0.02);
+    const shoulderRight = new THREE.Mesh(new THREE.DodecahedronGeometry(0.25, 0), obsidianMat);
+    shoulderRight.scale.set(0.9, 1.2, 1.0);
+    shoulderRight.position.set(0.53, 1.52, 0.02);
+    bodyGroup.add(shoulderLeft, shoulderRight);
+    for (let rib = 0; rib < 3; rib++) {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.48 - rib * 0.04, 0.075, 0.095), obsidianMat);
+      plate.position.set(0, 0.78 + rib * 0.2, 0.36 - rib * 0.035);
+      plate.rotation.x = -0.15;
+      plate.rotation.z = rib % 2 === 0 ? 0.06 : -0.06;
+      bodyGroup.add(plate);
+    }
+    // Uneven back spines make the profile readable in silhouette.
+    for (let spine = 0; spine < 5; spine++) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.09 + (spine % 2) * 0.035, 0.38 + (spine % 2) * 0.18, 4), obsidianMat);
+      spike.position.set((spine - 2) * 0.18, 1.45 - Math.abs(spine - 2) * 0.08, -0.43);
+      spike.rotation.x = -Math.PI / 2.7;
+      bodyGroup.add(spike);
+    }
+    const leftGreave = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.34, 0.3), obsidianMat);
+    leftGreave.position.set(-0.2, 0.42, 0.14);
+    const rightGreave = new THREE.Mesh(new THREE.DodecahedronGeometry(0.19, 0), obsidianMat);
+    rightGreave.position.set(0.2, 0.48, 0.13);
+    bodyGroup.add(leftGreave, rightGreave);
 
     // Towering curved horns
     for (const sx of [-1, 1]) {
@@ -2795,17 +2872,44 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
       horn.rotation.z = sx * -0.42;
       bodyGroup.add(horn);
     }
+    const chestPlate = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), armorMat);
+    chestPlate.scale.set(1.15, 0.85, 0.38);
+    chestPlate.position.set(0, 1.1, 0.29);
+    const chestSigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), lanternMat);
+    chestSigil.position.set(0, 1.12, 0.48);
+    const haloCage = new THREE.Group();
+    haloCage.position.set(0, 2.04, -0.24);
+    const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.055, 5, 10), lanternMat);
+    haloRing.rotation.x = Math.PI / 2;
+    const haloSpokes = new THREE.Group();
+    for (let i = 0; i < 6; i++) {
+      const spoke = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.34, 4), armorMat);
+      const angle = (i / 6) * Math.PI * 2;
+      spoke.position.set(Math.cos(angle) * 0.48, Math.sin(angle) * 0.48, 0);
+      spoke.rotation.z = -angle;
+      haloSpokes.add(spoke);
+    }
+    haloCage.add(haloRing, haloSpokes);
     specialPart = new THREE.Group();
     specialPart.position.set(-0.62, 1.1, 0.25);
-    const heldLantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), lanternMat);
-    specialPart.add(heldLantern);
+    const heldLantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.27, 0), lanternMat);
+    heldLantern.scale.set(0.82, 1.25, 0.82);
+    const lanternCage = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.035, 4, 8), armorMat);
+    lanternCage.rotation.x = Math.PI / 2;
+    specialPart.add(heldLantern, lanternCage);
+    for (let i = 0; i < 3; i++) {
+      const chainLink = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.018, 4, 6), armorMat);
+      chainLink.position.set(0, -0.35 - i * 0.1, 0);
+      chainLink.rotation.x = i % 2 === 0 ? 0 : Math.PI / 2;
+      specialPart.add(chainLink);
+    }
 
     weaponArm.position.set(0.58, 1.18, 0.1);
     const chainWep = createWeaponMesh('chain');
     chainWep.scale.setScalar(1.15);
     weaponArm.add(chainWep);
     addSpikedPauldrons(bodyGroup, armorMat, lanternMat, 0.48);
-    bodyGroup.add(chest, head, eyes, specialPart, weaponArm);
+    bodyGroup.add(chest, chestPlate, chestSigil, head, eyes, haloCage, specialPart, weaponArm);
     root.add(createContactShadow(textures, 3.2));
   } else if (kind === 'boss_dragon') {
     // Huge Dragon of Violence: impervious scales until Parry exposes Heart WeakPoint!
@@ -2908,22 +3012,58 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextures): E
     updateAnimation = addBipedLegs(bodyGroup, cloakMat, 0.18, 0.64, 0.14);
     const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.34, 0.88, 6), skinMat);
     chest.position.y = 1.02;
+    const ribCage = new THREE.Group();
+    for (let rib = 0; rib < 4; rib++) {
+      const plate = new THREE.Mesh(new THREE.TorusGeometry(0.31 - rib * 0.018, 0.045, 4, 7, Math.PI * 1.45), skinMat);
+      plate.rotation.x = Math.PI / 2;
+      plate.rotation.z = -Math.PI * 0.2;
+      plate.position.set(0, 0.76 + rib * 0.16, 0.17);
+      ribCage.add(plate);
+    }
     const cape = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.2, 0.1), cloakMat);
     cape.position.set(0, 1.0, -0.26);
     cape.rotation.x = 0.14;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.38, 0.36), skinMat);
+    const capeTail = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.08), cloakMat);
+    capeTail.position.set(0.14, 0.48, -0.31);
+    capeTail.rotation.z = -0.16;
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.25, 0), skinMat);
+    head.scale.set(0.88, 1.12, 0.82);
     head.position.set(0, 1.62, 0.04);
+    const eyeSockets = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.07), cloakMat);
+    eyeSockets.position.set(0, 1.62, 0.25);
+    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.045, 0.045), markMat);
+    eyes.position.set(0, 1.62, 0.29);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.09, 0.18), skinMat);
+    jaw.position.set(0, 1.43, 0.18);
+    const teethMat = makeMat({ color: 0xe7e5e4, roughness: 0.92 });
+    for (const x of [-0.075, 0.075]) {
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.11, 4), teethMat);
+      fang.position.set(x, 1.42, 0.29);
+      fang.rotation.x = Math.PI;
+      bodyGroup.add(fang);
+    }
+    for (const sx of [-1, 1]) {
+      const brokenHorn = new THREE.Mesh(new THREE.ConeGeometry(0.085, sx < 0 ? 0.5 : 0.32, 4), skinMat);
+      brokenHorn.position.set(sx * 0.2, 1.92, -0.01);
+      brokenHorn.rotation.z = sx * -0.48;
+      const shoulder = new THREE.Mesh(new THREE.DodecahedronGeometry(sx < 0 ? 0.34 : 0.25, 0), cloakMat);
+      shoulder.scale.set(1.2, 0.72, 1.1);
+      shoulder.position.set(sx * 0.55, 1.42, -0.02);
+      bodyGroup.add(brokenHorn, shoulder);
+    }
 
     specialPart = new THREE.Group();
     const mark = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), markMat);
-    mark.position.set(0, 1.74, 0.26);
-    specialPart.add(mark);
+    mark.position.set(0, 1.78, 0.26);
+    const markHalo = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 4, 8), markMat);
+    markHalo.position.set(0, 1.77, 0.22);
+    specialPart.add(mark, markHalo);
 
     weaponArm.position.set(0.56, 1.18, 0.1);
     const cleaver = createWeaponMesh('greatsword');
     cleaver.scale.setScalar(1.08);
     weaponArm.add(cleaver);
-    bodyGroup.add(chest, cape, head, specialPart, weaponArm);
+    bodyGroup.add(chest, ribCage, cape, capeTail, head, eyeSockets, eyes, jaw, specialPart, weaponArm);
     root.add(createContactShadow(textures, 3.15));
   }
 
@@ -3259,6 +3399,27 @@ export function createAcidPoolMesh(radius = 1.85, colorHex = 0x84cc16): THREE.Me
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = 0.03;
+  const rimMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const rim = new THREE.Mesh(new THREE.RingGeometry(radius * 0.82, radius * 0.94, 12), rimMat);
+  rim.rotation.x = -Math.PI / 2;
+  rim.position.y = 0.018;
+  rim.renderOrder = 2;
+  mesh.add(rim);
+  const crackMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.58, depthWrite: false });
+  for (let i = 0; i < 4; i++) {
+    const shard = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.48, 0.018, 0.045), crackMat);
+    const angle = (i / 4) * Math.PI + 0.28;
+    shard.rotation.set(-Math.PI / 2, 0, angle);
+    shard.position.set(Math.cos(angle) * radius * 0.12, 0.024, Math.sin(angle) * radius * 0.12);
+    shard.renderOrder = 3;
+    mesh.add(shard);
+  }
   return mesh;
 }
 
@@ -3288,6 +3449,7 @@ export interface ArenaEnvironment {
   brazierLights: THREE.PointLight[];
   brazierFlames: THREE.Mesh[];
   swayChains: THREE.Group[];
+  swayPlants: THREE.Group[];
   darkEyes: THREE.Mesh[];
   dynamicFlames: THREE.Mesh[];
   portalCore?: THREE.Mesh;
@@ -3500,6 +3662,7 @@ export function createMapArena(
   const brazierLights: THREE.PointLight[] = [];
   const brazierFlames: THREE.Mesh[] = [];
   const swayChains: THREE.Group[] = [];
+  const swayPlants: THREE.Group[] = [];
   const darkEyes: THREE.Mesh[] = [];
   const dynamicFlames: THREE.Mesh[] = [];
   let portalCore: THREE.Mesh | undefined;
@@ -3530,6 +3693,31 @@ export function createMapArena(
     envMapIntensity: mapId === 4 ? 0.42 : 0.14,
     flatShading: true,
   });
+
+  if (mapId === 1 || mapId === 2) {
+    const stemMat = new THREE.MeshStandardMaterial({ color: mapId === 1 ? 0x40382a : 0x263a38, roughness: 1, flatShading: true });
+    const leafMat = new THREE.MeshStandardMaterial({ color: mapId === 1 ? 0x45502b : 0x315d53, roughness: 1, flatShading: true });
+    const stemGeo = new THREE.CylinderGeometry(0.035, 0.08, 0.9, 4);
+    const leafGeo = new THREE.ConeGeometry(0.2, 0.68, 4);
+    for (let i = 0; i < 7; i++) {
+      const angle = (i / 7) * Math.PI * 2 + 0.22;
+      const radius = 15.5 + (i % 3) * 1.2;
+      const plant = new THREE.Group();
+      plant.position.set(Math.sin(angle) * radius, 0, Math.cos(angle) * radius);
+      plant.rotation.y = angle;
+      for (let branch = 0; branch < 3; branch++) {
+        const stem = new THREE.Mesh(stemGeo, stemMat);
+        stem.position.set((branch - 1) * 0.16, 0.38, branch % 2 === 0 ? -0.08 : 0.08);
+        stem.rotation.z = (branch - 1) * 0.28;
+        const leaf = new THREE.Mesh(leafGeo, leafMat);
+        leaf.position.set((branch - 1) * 0.22, 0.86 + (branch % 2) * 0.12, branch % 2 === 0 ? -0.1 : 0.1);
+        leaf.rotation.z = (branch - 1) * 0.35;
+        plant.add(stem, leaf);
+      }
+      group.add(plant);
+      swayPlants.push(plant);
+    }
+  }
 
   if (isIslandMap) {
     const islandGeo = new THREE.CylinderGeometry(22.8, 24.6, 2.4, 28);
@@ -4309,6 +4497,7 @@ export function createMapArena(
     brazierLights,
     brazierFlames,
     swayChains,
+    swayPlants,
     darkEyes,
     dynamicFlames,
     portalCore,
